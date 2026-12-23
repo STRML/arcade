@@ -1,0 +1,142 @@
+import {
+    control,
+    ControlledTrait,
+    createQuery,
+    defineTrait,
+    grantPredicted,
+    Reach,
+    readControlled,
+    readLocalPlayer,
+    setTrait,
+    Simulation,
+    spawn,
+    teleport,
+    TransformTrait,
+    type AuthoritativeStep,
+    type Entity,
+    type JoinStep,
+    type World,
+} from "@spawnite/engine/core";
+import { Quaternion, Vector3 } from "three";
+import { StandingTrait } from "../round/roundRecord";
+import { makeCarState, type CarState } from "./drive";
+import { driving } from "./inputs";
+
+const loose = 0.06;
+
+/** A car's whole moving state: the room and its driver's page both step it,
+ *  and every page draws it. */
+export const CarTrait = defineTrait(
+    "stormCar",
+    {
+        position: () => new Vector3(),
+        velocity: () => new Vector3(),
+        yaw: 0,
+        yawRate: 0,
+        steer: 0,
+        mode: 0,
+        modeAt: -10,
+        boost: 1,
+        isBoosting: false,
+        isDrifting: false,
+        loose: 0,
+        slamAt: -1,
+        slamSide: 0,
+        slamLanded: false,
+        shovedAt: -10,
+        shovedBy: -1,
+        liftAngle: 0,
+        liftRadius: 0,
+        tumbleTurns: 0,
+        flightSeconds: 1,
+        rolls: 0,
+        leans: 0,
+        at: 0,
+    },
+    {
+        predicted: {
+            tolerance: {
+                position: 0.35,
+                velocity: 0.8,
+                yaw: 0.03,
+                yawRate: 0.1,
+                steer: loose,
+                modeAt: 0.02,
+                boost: loose,
+                loose,
+                slamAt: 0.02,
+                liftAngle: 0.05,
+                liftRadius: 0.5,
+                flightSeconds: 0.1,
+                leans: 0.3,
+                at: 0.02,
+            },
+        },
+        reach: Reach.Everyone,
+        anyEntity: true,
+    },
+);
+
+export const drivenCars = createQuery(CarTrait, TransformTrait);
+export const allCars = createQuery(CarTrait, StandingTrait);
+
+const up = new Vector3(0, 1, 0);
+export const yawToRotation = (yaw: number, into: Quaternion) =>
+    into.setFromAxisAngle(up, yaw);
+
+export function spawnCar(
+    step: AuthoritativeStep | JoinStep,
+    place: { x: number; z: number; yaw: number },
+    standing: { seat: number; name: string; paint: number },
+): Entity {
+    const state = makeCarState(place.x, place.z, place.yaw);
+    return spawn(step, {
+        position: state.position.clone(),
+        rotation: yawToRotation(place.yaw, new Quaternion()),
+        traits: [CarTrait(state), StandingTrait(standing)],
+    });
+}
+
+export function takeWheel(
+    step: AuthoritativeStep | JoinStep,
+    player: Entity,
+    car: Entity,
+) {
+    control(step, player, car, {
+        simulation: Simulation.Predicted,
+        context: driving.contexts.car,
+        viewTarget: true,
+        poseTolerance: { position: 0.4, rotationRadians: 0.05 },
+        smoothing: { snapDistance: 14 },
+    });
+}
+
+/** Writes `value` into a car from a rule that runs on the room alone. */
+export function setCarFromRoom(
+    step: AuthoritativeStep,
+    car: Entity,
+    value: Partial<CarState>,
+) {
+    if (car.has(ControlledTrait)) grantPredicted(step, car, CarTrait, value);
+    else setTrait(step, car, CarTrait, value);
+}
+
+export function resetCar(
+    step: AuthoritativeStep,
+    car: Entity,
+    place: { x: number; z: number; yaw: number },
+) {
+    const state = makeCarState(place.x, place.z, place.yaw);
+    teleport(step, car, {
+        position: state.position.clone(),
+        rotation: yawToRotation(place.yaw, new Quaternion()),
+    });
+    setCarFromRoom(step, car, state);
+}
+
+export function readLocalCar(world: World): Entity | undefined {
+    const player = readLocalPlayer(world);
+    if (!player) return undefined;
+    const [car] = readControlled(world, player, CarTrait);
+    return car;
+}

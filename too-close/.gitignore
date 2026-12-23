@@ -1,0 +1,11 @@
+node_modules
+dist
+.replays
+.spawnite
+.yarn/install-state.gz
+.game.log
+.game.pid
+.lab.log
+.lab.pid
+.work
+.lane.env

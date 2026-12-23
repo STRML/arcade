@@ -1,0 +1,16 @@
+/* What is left of the boost, under its name. */
+.thumb-boost {
+    display: grid;
+    justify-items: center;
+    gap: 0.4em;
+    font-size: 0.875rem;
+    font-weight: 700;
+    letter-spacing: 0.025em;
+    text-transform: uppercase;
+}
+.thumb-boost::after {
+    content: "";
+    width: 3.2em;
+    height: 0.32em;
+    background: linear-gradient(90deg, currentcolor calc(var(--left) * 100%), rgb(255 255 255 / 25%) 0);
+}

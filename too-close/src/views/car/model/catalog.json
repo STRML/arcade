@@ -1,0 +1,74 @@
+{
+    "grime.png": {
+        "name": "Storm car grime png",
+        "category": "textures",
+        "tags": [
+            "car"
+        ],
+        "licence": "platform",
+        "credit": "Original, shaped and painted by the Python scripts in this folder, 2026-12-22"
+    },
+    "hatch.bin": {
+        "name": "Storm car hatch bin",
+        "category": "vehicles",
+        "tags": [
+            "car"
+        ],
+        "licence": "platform",
+        "credit": "Original, shaped and painted by the Python scripts in this folder, 2026-12-22"
+    },
+    "hatch.png": {
+        "name": "Storm car hatch png",
+        "category": "textures",
+        "tags": [
+            "car"
+        ],
+        "licence": "platform",
+        "credit": "Original, shaped and painted by the Python scripts in this folder, 2026-12-22"
+    },
+    "pickup.bin": {
+        "name": "Storm car pickup bin",
+        "category": "vehicles",
+        "tags": [
+            "car"
+        ],
+        "licence": "platform",
+        "credit": "Original, shaped and painted by the Python scripts in this folder, 2026-12-22"
+    },
+    "pickup.png": {
+        "name": "Storm car pickup png",
+        "category": "textures",
+        "tags": [
+            "car"
+        ],
+        "licence": "platform",
+        "credit": "Original, shaped and painted by the Python scripts in this folder, 2026-12-22"
+    },
+    "wagon.bin": {
+        "name": "Storm car wagon bin",
+        "category": "vehicles",
+        "tags": [
+            "car"
+        ],
+        "licence": "platform",
+        "credit": "Original, shaped and painted by the Python scripts in this folder, 2026-12-22"
+    },
+    "wagon.png": {
+        "name": "Storm car wagon png",
+        "category": "textures",
+        "tags": [
+            "car"
+        ],
+        "licence": "platform",
+        "credit": "Original, shaped and painted by the Python scripts in this folder, 2026-12-22"
+    },
+    "wheel.bin": {
+        "name": "Storm car wheel bin",
+        "category": "vehicles",
+        "tags": [
+            "car"
+        ],
+        "licence": "platform",
+        "credit": "Original, shaped and painted by the Python scripts in this folder, 2026-12-22"
+    }
+}

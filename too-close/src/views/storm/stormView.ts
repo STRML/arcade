@@ -1,0 +1,307 @@
+import {
+    BackSide,
+    Group,
+    Mesh,
+    MeshBasicNodeMaterial,
+    SphereGeometry,
+    Vector2,
+    type PerspectiveCamera,
+} from "three/webgpu";
+import {
+    abs,
+    atan,
+    Break,
+    cameraFar,
+    cameraNear,
+    cameraViewMatrix,
+    clamp,
+    dot,
+    exp,
+    float,
+    Fn,
+    fwidth,
+    If,
+    length,
+    Loop,
+    max,
+    min,
+    mix,
+    normalize,
+    screenSize,
+    screenUV,
+    select,
+    smoothstep,
+    sqrt,
+    texture3D,
+    uniform,
+    vec2,
+    vec3,
+    vec4,
+    perspectiveDepthToViewZ,
+    viewportDepthTexture,
+    viewZToPerspectiveDepth,
+} from "three/tsl";
+import { readHeight } from "../../world/land";
+import { readHeightNode } from "../land/heightNodes";
+import { atmosphere } from "../sky";
+import { shown } from "../scene";
+import { isWarming } from "../warm";
+import { createScan, readScanOn, scanUniforms } from "./scan";
+import { cloudBase, readAxis, readRadius, skyBehind, stormUniforms } from "./atmosphere";
+import { readStormNoise } from "./noise";
+
+const u = stormUniforms;
+
+/** The way this pixel looks. */
+const readWay = () => {
+    const ndc = vec2(screenUV.x, screenUV.y.oneMinus()).mul(2).sub(1);
+    const far = u.unproject.mul(vec4(ndc.x, ndc.y, 0.5, 1)) as any;
+    return normalize(far.xyz.div(far.w).sub(u.eye)) as any;
+};
+
+/** How deep each ray's share of the funnel lies: at the funnel's middle,
+ *  or a hand over the ground where the ray lands first, so a rise in the
+ *  land never cuts the dust off in a hard line. */
+const makeFunnelDepth = (isBare: boolean) => Fn(([shown]: [any]) => {
+    const [strides, halves] = isBare ? [5, 3] : [8, 6];
+    const rd = readWay();
+    const flat = vec2(rd.x, rd.z);
+    const foot = vec2(u.foot.x, u.foot.y).add(u.lean.mul(0.25)).sub(vec2(u.eye.x, u.eye.z));
+    const middle = max(dot(foot, flat).div(max(dot(flat, flat), 0.02)), 2);
+    //  Where the ray first meets the land before the funnel's middle: walked
+    //  over the true rise and fall, or a swell of the field cuts the foot.
+    const land = float(1e5).toVar();
+    If(rd.y.lessThan(0.05).and(middle.lessThan(260)).and(shown.greaterThan(0.004)), () => {
+        Loop({ start: 1, end: (strides + 1) as any, type: "int", condition: "<" }, ({ i }: any) => {
+            const t = middle.mul(float(i).div(strides)) as any;
+            const p = u.eye.add(rd.mul(t)) as any;
+            If(p.y.lessThan(readHeightNode(vec2(p.x, p.z)).add(0.4)), () => {
+                //  To the very spot, so the dust lies on the land and behind
+                //  whatever stands there.
+                const low = t.sub(middle.div(strides)).toVar() as any;
+                const high = float(t).toVar() as any;
+                Loop({ start: 0, end: halves as any, type: "int", condition: "<", name: "k" } as any, () => {
+                    const half = low.add(high).mul(0.5).toVar() as any;
+                    const q = u.eye.add(rd.mul(half)) as any;
+                    const isUnder = q.y.lessThan(readHeightNode(vec2(q.x, q.z)).add(0.22)) as any;
+                    high.assign(select(isUnder, half, high));
+                    low.assign(select(isUnder, low, half));
+                });
+                land.assign(max(low, 1));
+                Break();
+            });
+        });
+    });
+    const away = min(middle, land);
+    const seen = cameraViewMatrix.mul(vec4(u.eye.add(rd.mul(away)), 1)) as any;
+    return clamp(viewZToPerspectiveDepth(seen.z, cameraNear, cameraFar), 0, 1);
+});
+
+/** Metres of storm a solid thing may stand behind and still show through. */
+const softness = 16;
+/** 1 where the storm covers all, less where a thing that stands on the land is
+ *  only just inside it: with one depth for the whole of the storm, a barn half
+ *  in it would be cut in a hard line. */
+const readCover = /*@__PURE__*/ Fn(([funnelDepth]: [any]) => {
+    const rd = readWay().toVar();
+    const slant = min(cameraViewMatrix.mul(vec4(rd, 0)).z, -0.05) as any;
+    const thing = perspectiveDepthToViewZ(viewportDepthTexture().r, cameraNear, cameraFar).div(slant).toVar() as any;
+    const storm = perspectiveDepthToViewZ(funnelDepth, cameraNear, cameraFar).div(slant) as any;
+    const at = u.eye.add(rd.mul(min(thing, 400))) as any;
+    //  The dust that lies on the land itself stays whole.
+    const isStanding = smoothstep(0.35, 1.6, at.y.sub(readHeightNode(vec2(at.x, at.z)))).mul(smoothstep(400, 300, thing)) as any;
+    return mix(float(1), smoothstep(0, softness, thing.sub(storm)), isStanding);
+});
+
+/** The looks round a pixel, in dots of the screen, and the share of the one at the pixel itself. */
+const looks = { across: uniform(new Vector2(1.7, 0.68)), along: uniform(new Vector2(-0.68, 1.7)), middle: uniform(0.32) };
+/** Dots of the small picture from a pixel to each look at it, for a picture under a third of the
+ *  screen: with few steps each of its dots differs from the next, and a narrower look shows that
+ *  as a mesh on the cloud's edge. This one is a tent over nine of them, which evens it out. */
+const spread = 0.7;
+/** Lays the picture over the screen: `share` is its side to the screen's, `isCoarse` for one of few steps. */
+export function setSoftness(share: number, isCoarse: boolean) {
+    const far = spread / Math.max(share, 0.05);
+    looks.across.value.set(isCoarse ? far : 1.7, isCoarse ? far : 0.68);
+    looks.along.value.set(isCoarse ? -far : -0.68, isCoarse ? far : 1.7);
+    looks.middle.value = isCoarse ? 0 : 0.32;
+}
+/** The picture at this pixel, its neighbors with it: the picture is half the
+ *  screen's size, and its grain would show at the funnel's edge. */
+const readSoftly = (isBare: boolean) => {
+    const step = screenSize.reciprocal();
+    const at = (off: any) => atmosphere.picture.sample(screenUV.add(step.mul(off))) as any;
+    const { across, along, middle } = looks as any;
+    //  Bare, the picture is always one of few steps, which leaves the middle out.
+    if (isBare) return at(across).add(at(along)).add(at(across.negate())).add(at(along.negate())).mul(0.25);
+    return at(vec2(0)).mul(middle).add(at(across).add(at(along)).add(at(across.negate())).add(at(along.negate())).mul(float(1).sub(middle).div(4)));
+};
+
+/** The fine grain of the funnel's face, at the screen's own size: the picture
+ *  is half of it and keeps a history, so up close it holds shape and light and
+ *  no detail. The streaks lie on the funnel's own round and turn with it.
+ *  x is how much light a streak catches, 1 for none; y its height, 0 to 1;
+ *  z and w how bright and how white the reading's sheet of light lies on it. */
+const makeGrain = (isBare: boolean) => Fn(([shown]: [any]) => {
+    const said = vec4(1, 0.5, 0, 0).toVar();
+    //  Most of the screen has no funnel on it, and pays nothing.
+    If(shown.greaterThan(0.004), () => {
+    const noise = readStormNoise();
+    const rd = readWay().toVar();
+    const flat = vec2(rd.x, rd.z);
+    const flatLength = max(dot(flat, flat), 0.0004);
+    const foot = vec2(u.foot.x, u.foot.y).sub(vec2(u.eye.x, u.eye.z));
+    const away = max(dot(foot, flat).div(flatLength), 0).toVar();
+    /** How squarely the ray meets the face, 0 at the outline. */
+    const square = float(0).toVar();
+    /** How far the last look for the face still moved it, over its distance.
+     *  Where it has not settled, up under the flare, no streak is drawn. */
+    const loose = float(0).toVar();
+    //  Where the ray meets the round, which leans and widens with height.
+    Loop({ start: 0, end: 3 as any, type: "int", condition: "<" }, () => {
+        const h = clamp(u.eye.y.add(rd.y.mul(away)), 0, cloudBase + 20) as any;
+        const hub = readAxis(h).sub(vec2(u.eye.x, u.eye.z)) as any;
+        const mid = dot(hub, flat).div(flatLength) as any;
+        const off = hub.sub(flat.mul(mid)) as any;
+        const wide = readRadius(h).add(exp(h.div(-7)).mul(10)) as any;
+        square.assign(sqrt(max(float(1).sub(dot(off, off).div(wide.mul(wide))), 0)));
+        const half = sqrt(max(wide.mul(wide).sub(dot(off, off)), 0).div(flatLength)) as any;
+        const next = max(select(mid.sub(half).greaterThan(3), mid.sub(half), mid.add(half)), 1).toVar() as any;
+        loose.assign(abs(next.sub(away)).div(next));
+        away.assign(next);
+    });
+    const p = u.eye.add(rd.mul(away)) as any;
+    //  The land dips under zero in places, and so does the face.
+    const h = clamp(p.y, -24, cloudBase + 20) as any;
+    const arm = vec2(p.x, p.z).sub(readAxis(h)) as any;
+    const round = atan(arm.y, arm.x).div(Math.PI * 2) as any;
+    const t = u.seconds;
+    //  Wide along the turn and thin across it, so a streak moves along itself.
+    const spot = round.add(h.mul(0.013)).sub(t.mul(0.258)).toVar();
+    const layer = (around: number, tall: number, rise: number, lit: number) => {
+        const at = vec3(spot.mul(around), h.div(tall).sub(t.mul(rise)), t.mul(0.05).add(around * 0.137));
+        const here = texture3D(noise, at, 0) as any;
+        //  Its upper, sunward side is lit and the crease under it is not.
+        const above = texture3D(noise, at.add(vec3(lit, 0.045, 0)), 0) as any;
+        return vec2(here.r, here.r.sub(above.r));
+    };
+    //  A thread: long down the helix the wall is wound in, thin across it.
+    //  It winds a whole number of times, so it meets itself.
+    const spun = round.sub(t.mul(0.258)).toVar() as any;
+    //  Its strands bunch and part: none runs straight for long.
+    const waver = texture3D(noise, vec3(spun.mul(3), h.div(26).sub(t.mul(0.16)), float(0.62)), 0).r.sub(0.5).mul(3.4) as any;
+    const wind = (around: number, tall: number, rise: number, lit: number) => {
+        const at = vec3(spun.mul(around), h.add(waver).div(tall).add(spun.mul(Math.round(62 / tall))).sub(t.mul(rise)), t.mul(0.05).add(around * 0.137));
+        const here = texture3D(noise, at, 0) as any;
+        const above = texture3D(noise, at.add(vec3(lit, 0.06, 0)), 0) as any;
+        return vec2(here.r, here.r.sub(above.r));
+    };
+    const way = vec2(u.sun.x, u.sun.z) as any;
+    const across = arm.x.mul(way.y).sub(arm.y.mul(way.x));
+    const lean = select(across.greaterThan(0), float(0.03), float(-0.03)) as any;
+    const big = layer(isBare ? 9 : 5, isBare ? 9 : 15, 0.3, lean) as any;
+    if (isBare) {
+        //  One layer of lumps, and the reading's ring over them.
+        const settled = smoothstep(-0.1, 0.6, square).mul(smoothstep(5, 16, away)).mul(smoothstep(420, 160, away)).mul(smoothstep(-1, 2.5, p.y.sub(u.ground))).mul(smoothstep(cloudBase * 0.72, 38, h)).mul(smoothstep(0.3, 0.06, loose));
+        const lit = clamp(float(1).add(big.x.sub(0.5).mul(0.7)).add(big.y.mul(1.6)), 0.4, 1.8);
+        said.assign(vec4(mix(float(1), lit, settled) as any, float(0.5), readScanOn(p, big.x, square) as any));
+        return;
+    }
+    const fine = wind(9, 5.2, 0.5, lean) as any;
+    const near = smoothstep(120, 45, away) as any;
+    //  Beside it, threads a hand wide and black creases between them: they
+    //  are what a driver sees spin.
+    const thread = wind(16, 1.9, 1.1, lean) as any;
+    const beside = smoothstep(62, 26, away).toVar() as any;
+    //  Billows a car's size, that the strands only tear at: cloud and dirt,
+    //  and nowhere combed.
+    const lump = layer(9, 9, 0.35, lean) as any;
+    const torn = smoothstep(0.4, 0.62, texture3D(noise, vec3(spot.mul(6), h.div(21).add(0.3), float(0.85)), 0).r as any).mul(0.8).add(0.2).toVar() as any;
+    const height = mix(mix(big.x.mul(0.6).add(lump.x.mul(0.4)), big.x.mul(0.4).add(lump.x.mul(0.35)).add(fine.x.mul(0.25)), near), big.x.mul(0.25).add(lump.x.mul(0.35)).add(fine.x.mul(0.25)).add(thread.x.mul(0.15)), beside).toVar();
+    const relief = big.y.mul(mix(float(0.9), float(1.7), beside)).add(fine.y.mul(mix(torn.mul(0.8), torn.mul(1.5), beside)).mul(near)).add(lump.y.mul(mix(float(1.5), float(2.1), beside))).add(thread.y.mul(0.9).mul(beside).mul(torn));
+    const crease = smoothstep(0.48, 0.34, height).mul(beside).mul(0.16);
+    const light = float(1).add(height.sub(0.5).mul(mix(float(0.6), float(0.7), beside))).add(relief.mul(mix(float(1), float(0.5), beside))).mul(crease.oneMinus());
+    //  Gone right at the lens, far off, and up in the cloud.
+    //  Some ridges catch the light and most do not.
+    const some = smoothstep(0.3, 0.7, texture3D(noise, vec3(spot.mul(2), h.div(70), float(0.4)), 0).r as any).mul(0.75).add(0.25) as any;
+    const share = smoothstep(mix(float(0.12), float(-0.1), beside), 0.6, square).mul(mix(some, float(1), beside.mul(0.45))).mul(smoothstep(5, 16, away)).mul(smoothstep(420, 160, away)).mul(smoothstep(-1, mix(float(2.5), float(17), smoothstep(-0.12, -0.45, rd.y)), p.y.sub(u.ground))).mul(smoothstep(cloudBase * 0.72, 38, h)).mul(smoothstep(1.1, 0.35, length(fwidth(p)))).mul(smoothstep(0.3, 0.06, loose)).mul(u.crisp);
+    said.assign(vec4(mix(float(1), clamp(light, 0.4, 1.8), share) as any, mix(mix(float(0.5), height, share), height.sub(0.5).mul(1.8).add(0.5), beside) as any, readScanOn(p, height, square) as any));
+    });
+    return said;
+});
+
+/** The sky's dome and the funnel before it, both windows onto the one
+ *  picture. */
+export function createStorm(isBare: boolean) {
+    const group = new Group();
+    const sky = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false, depthTest: false });
+    //  Past the land's end, under the horizon, the sky alone: the funnel is
+    //  laid over it as over the land.
+    const skyward = readWay();
+    //  Just over the horizon the funnel is still laid on top, so there the dome
+    //  holds the plain sky behind it, or its vapor would count twice.
+    const readPicture = () => readSoftly(isBare);
+    const domed = readPicture().toVar();
+    const isWhole = max(smoothstep(0, 0.14, skyward.y), smoothstep(0.04, 0, domed.a));
+    sky.colorNode = select(skyward.y.lessThan(0), skyBehind(skyward), mix(skyBehind(skyward), domed.rgb, isWhole));
+    sky.fog = false;
+    const dome = new Mesh(new SphereGeometry(5000, 24, 12), sky);
+    dome.renderOrder = -100;
+    dome.frustumCulled = false;
+    const front = new MeshBasicNodeMaterial({ side: BackSide, transparent: true, depthWrite: false });
+    const seen = readPicture().toVar();
+    //  Below the horizon the picture holds the open sky behind the funnel too,
+    //  where the land stands: what is laid over the land is the funnel alone.
+    const way = readWay();
+    //  Taken out by brightness, so a thin edge keeps its hue.
+    const weigh = vec3(0.3, 0.59, 0.11);
+    const bright = max(dot(seen.rgb, weigh), 0.0001);
+    const share = bright.sub(dot(skyBehind(way), weigh).mul(seen.a.oneMinus())).div(bright.mul(max(seen.a, 0.04)));
+    const alone = seen.rgb.mul(clamp(share, 0.12, 1.4));
+    const grain = makeGrain(isBare)(seen.a).toVar() as any;
+    front.colorNode = mix(alone, seen.rgb, smoothstep(0, 0.14, way.y)).mul(mix(float(1), grain.x, smoothstep(0.1, 0.6, seen.a))).add(mix(scanUniforms.color as any, vec3(1), grain.w).mul(grain.z.max(0)).add((scanUniforms.mineColor as any).mul(grain.z.negate().max(0))).mul(smoothstep(0.2, 0.8, seen.a)));
+    //  A soft edge tears along the same streaks.
+    const thin = seen.a.mul(seen.a.oneMinus()).mul(4) as any;
+    const deep = makeFunnelDepth(isBare)(seen.a).toVar();
+    const laid = clamp(seen.a.add(grain.y.sub(0.5).mul(thin).mul(0.5)), 0, 1);
+    //  A phone's card draws in tiles, and to read the depth in the middle of a
+    //  picture it must put them all away and take them up again.
+    front.opacityNode = isBare ? laid : laid.mul(readCover(deep));
+    front.depthNode = deep;
+    front.fog = false;
+    const veil = new Mesh(new SphereGeometry(60, 16, 8), front);
+    veil.renderOrder = 20;
+    veil.frustumCulled = false;
+    const scan = isBare ? undefined : createScan();
+    //  The names a profile lists and hides them by.
+    [dome.name, veil.name] = ["storm sky", "storm front"];
+    if (scan) scan.name = "storm scan";
+    [sky.name, front.name] = ["storm sky", "storm front"];
+    group.add(dome, veil, ...(scan ? [scan] : []));
+    let wasX = 0;
+    let wasZ = 0;
+    return {
+        object: group,
+        update(camera: PerspectiveCamera) {
+            const { storm } = shown;
+            u.seconds.value = shown.clock % 4000;
+            const movedX = storm.x - wasX;
+            const movedZ = storm.z - wasZ;
+            const isJump = Math.abs(movedX) + Math.abs(movedZ) > 12;
+            u.moved.value.set(isJump ? 0 : movedX, isJump ? 0 : movedZ);
+            u.turned.value = isJump ? 0 : shown.delta * 1.62;
+            wasX = storm.x;
+            wasZ = storm.z;
+            u.foot.value.set(storm.x, storm.z, 1);
+            u.lean.value.set(storm.leanX, storm.leanZ);
+            const at = shown.mine?.position ?? camera.position;
+            u.ground.value = readHeight(at.x, at.z);
+            dome.position.copy(camera.position);
+            veil.position.copy(camera.position);
+            if (!scan) return;
+            scan.position.copy(camera.position);
+            //  It lies over the whole picture: with no reading it is not drawn.
+            scan.visible = isWarming() || scanUniforms.strength.value > 0.002;
+        },
+    };
+}

@@ -1,0 +1,284 @@
+import { cosine, measureLength, sine } from "@spawnite/engine/core";
+import { sight } from "../sight";
+import { shown, type ShownCar } from "../scene";
+
+const files = import.meta.glob<string>("../../assets/sounds/*.ogg", { eager: true, query: "?url", import: "default" });
+
+export const clamp = (value: number) => Math.max(0, Math.min(1, value));
+
+/** The driver hears from the car. The camera sets left and right even in a spin. */
+export function readPan(x: number, z: number) {
+    const mine = shown.mine;
+    if (!mine) return 0;
+    const dx = x - mine.position.x;
+    const dz = z - mine.position.z;
+    const right = sight.camera?.matrixWorld.elements;
+    const across = right ? dx * right[0] + dz * right[2] : dx * cosine(mine.yaw) - dz * sine(mine.yaw);
+    return across / Math.max(1, measureLength(dx, dz));
+}
+
+export function findCar(seat: number): ShownCar | undefined {
+    for (const car of shown.cars) if (car.seat === seat) return car;
+    return undefined;
+}
+
+export class Loop {
+    readonly source: AudioBufferSourceNode;
+    readonly level: AudioParam;
+    readonly pan?: AudioParam;
+    readonly cutoff?: AudioParam;
+
+    constructor(bus: GainNode, placed: boolean) {
+        const { context } = bus;
+        this.source = context.createBufferSource();
+        this.source.loop = true;
+        const gain = context.createGain();
+        this.level = gain.gain;
+        this.level.value = 0;
+        this.source.connect(gain);
+        if (placed) {
+            const filter = context.createBiquadFilter();
+            filter.Q.value = -3;
+            this.cutoff = filter.frequency;
+            this.cutoff.value = 14000;
+            const side = context.createStereoPanner();
+            this.pan = side.pan;
+            gain.connect(filter).connect(side).connect(bus);
+        } else gain.connect(bus);
+    }
+
+    follow(level: number, rate: number) {
+        const now = this.source.context.currentTime;
+        this.level.setTargetAtTime(level, now, 0.052);
+        this.source.playbackRate.setTargetAtTime(rate, now, 0.038);
+    }
+}
+
+interface Take {
+    name: string;
+    buffer: AudioBuffer;
+}
+
+interface Bag {
+    takes: Take[];
+    left: number;
+    last?: Take;
+}
+
+interface CueOptions {
+    level: number;
+    pan?: number;
+    cutoff?: number;
+    rate?: number;
+    from?: number;
+    at?: number;
+    priority?: number;
+    playOnResume?: boolean;
+    underImpact?: boolean;
+}
+
+interface Voice {
+    source: AudioBufferSourceNode;
+    gain: GainNode;
+    priority: number;
+}
+
+export class Mix {
+    readonly context: BaseAudioContext;
+    readonly out: GainNode;
+    readonly recording?: GainNode;
+    private readonly bed: GainNode;
+    private readonly main: GainNode;
+    private readonly loops: Loop[] = [];
+    private readonly bags = new Map<string, Bag>();
+    private readonly voices = new Set<Voice>();
+    private disposed = false;
+    private sceneLevel = 1;
+    private readonly fullLevel: number;
+
+    constructor(destination: AudioNode, recording: boolean) {
+        const { context } = destination;
+        this.context = context;
+        this.bed = context.createGain();
+        this.main = context.createGain();
+        // Chat plays in the app, outside the game master. Leave 8 dB for it
+        // after limiting and take another 3.5 dB off the engines and storm.
+        this.fullLevel = recording ? 1 : 0.398;
+        const sum = recording ? this.main : context.createGain();
+        if (recording) this.bed.connect(sum);
+        else {
+            const background = context.createGain();
+            background.gain.value = 0.668;
+            this.bed.connect(background).connect(sum);
+            this.main.connect(sum);
+            // A live recorder taps the film mix without changing the driver's mix.
+            if (import.meta.env?.DEV) {
+                const film = context.createGain();
+                this.bed.connect(film);
+                this.main.connect(film);
+                this.recording = this.limit(film);
+            }
+        }
+        this.out = this.limit(sum);
+        this.out.gain.value = this.fullLevel;
+        this.out.connect(destination);
+    }
+
+    private limit(sum: GainNode) {
+        const { context } = this;
+        const output = context.createGain();
+        sum.gain.value = 0.85;
+        // Keep quiet passages intact. Round off only overlapping peaks, without
+        // raising the wind between hits as automatic makeup gain would.
+        const limit = context.createWaveShaper();
+        limit.curve = Float32Array.from({ length: 4097 }, (_, index) => {
+            const sample = index / 2048 - 1;
+            const over = Math.abs(sample) - 0.53;
+            return over < 0 ? sample : Math.sign(sample) * (0.53 + 0.28 * sine(Math.min(Math.PI / 2, over / 0.28)));
+        });
+        limit.oversample = "2x";
+        sum.connect(limit).connect(output);
+        return output;
+    }
+
+    // Offline rendering pauses between pictures to advance the game. It
+    // has no gesture gate, so it can schedule cues while paused.
+    get running() {
+        return this.context.state === "running" || "startRendering" in this.context;
+    }
+
+    async ready() {
+        await Promise.all(this.loads.values());
+    }
+
+    loop(name: string, placed = false) {
+        const loop = new Loop(this.bed, placed);
+        this.loops.push(loop);
+        void this.decode(name).then((buffer) => {
+            if (this.disposed) return;
+            loop.source.buffer = buffer;
+            // Offset the cars so two idling side by side never play in unison.
+            loop.source.start(0, Math.random() * buffer.duration);
+        });
+        return loop;
+    }
+
+    private readonly loads = new Map<string, Promise<AudioBuffer>>();
+
+    private decode(name: string) {
+        const existing = this.loads.get(name);
+        if (existing) return existing;
+        const url = files[`../../assets/sounds/${name}.ogg`];
+        if (!url) throw new Error(`Missing chase recording ${name}.ogg`);
+        const loading = fetch(url).then(async (response) => {
+            if (!response.ok) throw new Error(`Cannot load ${name}.ogg (${response.status})`);
+            return this.context.decodeAudioData(await response.arrayBuffer());
+        });
+        this.loads.set(name, loading);
+        return loading;
+    }
+
+    loadCues() {
+        for (const path of Object.keys(files)) {
+            const name = path.slice(path.lastIndexOf("/") + 1, -4);
+            if (this.loads.has(name)) continue;
+            const kind = name.split("-")[0];
+            void this.decode(name).then((buffer) => {
+                if (this.disposed) return;
+                let bag = this.bags.get(kind);
+                if (!bag) {
+                    bag = { takes: [], left: 0 };
+                    this.bags.set(kind, bag);
+                }
+                bag.takes.push({ name, buffer });
+            });
+        }
+    }
+
+    private draw(kind: string) {
+        const bag = this.bags.get(kind);
+        if (!bag) return;
+        const { takes } = bag;
+        // Each draw moves the chosen take to the end of the remaining pool.
+        // At a refill, the previous take is at zero, so skip that slot once.
+        const skip = !bag.left && bag.last && takes.length > 1 ? 1 : 0;
+        if (!bag.left) bag.left = takes.length;
+        const index = skip + Math.floor(Math.random() * (bag.left - skip));
+        const take = takes[index];
+        takes[index] = takes[--bag.left];
+        takes[bag.left] = take;
+        bag.last = take;
+        return take;
+    }
+
+    once(kind: string, options: CueOptions) {
+        const { level, pan, rate = 1, from = 0, cutoff, priority = 1 } = options;
+        const { context } = this;
+        if (level < 0.004 || (!options.playOnResume && !this.running)) return;
+        if (this.loops.length + this.voices.size >= 24) {
+            let quietest: Voice | undefined;
+            for (const voice of this.voices)
+                if (!quietest || voice.priority < quietest.priority) quietest = voice;
+            if (!quietest || quietest.priority > priority) return;
+            quietest.gain.gain.setTargetAtTime(0, context.currentTime, 0.004);
+            quietest.source.stop(context.currentTime + 0.02);
+            this.voices.delete(quietest);
+        }
+        const take = this.draw(kind);
+        if (!take || from >= take.buffer.duration) return;
+        const at = Math.max(context.currentTime, options.at ?? 0);
+        const source = context.createBufferSource();
+        source.buffer = take.buffer;
+        source.playbackRate.value = rate;
+        const gain = context.createGain();
+        gain.gain.value = from > 0.004 ? 0 : level;
+        if (from > 0.004) gain.gain.linearRampToValueAtTime(level, at + 0.015);
+        let end: AudioNode = source.connect(gain);
+        if (cutoff !== undefined) {
+            const filter = context.createBiquadFilter();
+            filter.frequency.value = cutoff;
+            filter.Q.value = -3;
+            end = end.connect(filter);
+        }
+        if (pan !== undefined) {
+            const side = context.createStereoPanner();
+            side.pan.value = pan;
+            end = end.connect(side);
+        }
+        end.connect(options.underImpact ? this.bed : this.main);
+        const voice = { source, gain, priority };
+        this.voices.add(voice);
+        source.onended = () => this.voices.delete(voice);
+        source.start(at, Math.max(0, from));
+        if (import.meta.env?.DEV)
+            (window as unknown as { film?: { log: unknown[] } }).film?.log?.push([performance.now(), `~ ${take.name} ${level.toFixed(2)}`]);
+        return gain;
+    }
+
+    setSceneLevel(level: number) {
+        if (this.sceneLevel === level) return;
+        this.sceneLevel = level;
+        this.out.gain.setTargetAtTime(level * this.fullLevel, this.context.currentTime, 0.13);
+        this.recording?.gain.setTargetAtTime(level, this.context.currentTime, 0.13);
+    }
+
+    /** Schedule the dip on the same audio clock as the impact. */
+    duck(depth: number, seconds: number) {
+        const now = this.context.currentTime;
+        const { gain } = this.bed;
+        const before = gain.value;
+        gain.cancelScheduledValues(now);
+        gain.setValueAtTime(before, now);
+        gain.linearRampToValueAtTime(depth, now + 0.007);
+        gain.setValueAtTime(depth, now + seconds * 0.28);
+        gain.linearRampToValueAtTime(1, now + seconds);
+    }
+
+    dispose() {
+        this.disposed = true;
+        for (const loop of this.loops) if (loop.source.buffer) loop.source.stop();
+        for (const voice of this.voices) voice.source.stop();
+        this.out.disconnect();
+        this.recording?.disconnect();
+    }
+}

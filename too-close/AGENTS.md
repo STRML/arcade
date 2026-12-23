@@ -1,0 +1,106 @@
+# game
+
+A game on Spawnite, written by `spawnite create` from the minimal template.
+
+## Rules
+
+- Prefer what the engine ships over code you write, such as `Particles` and `Emitter` for an effect: look the mechanic up in the index below before you build it.
+- Read a page from the path in the index; it matches the installed engine.
+- The engine's types are in `.d.ts` files in folders under `node_modules/@spawnite/engine/dist/` and `node_modules/@spawnite/engine/readable/`, where an entry such as `@spawnite/engine/matches` keeps its own, so search both: `grep -rn Name node_modules/@spawnite/engine/dist node_modules/@spawnite/engine/readable --include='*.d.ts'`. Quote the pattern, or zsh expands it. In PowerShell, which has no `grep`: `Get-ChildItem node_modules\@spawnite\engine\dist, node_modules\@spawnite\engine\readable -Recurse -Filter *.d.ts | Select-String -CaseSensitive Name`.
+- With the Spawnite MCP: `list_wiki`, `search_wiki`, `read_wiki`.
+- Run `npm run check` before you say a step is done: it runs `tsc` and Oxlint with the engine's rules. A type error fails it; each finding is a warning that names the engine export to use, so use it unless the game needs its own way.
+- [wiki/index.md](wiki/index.md) maps this game's folders: read it before you add a file, and keep it true when you add a folder.
+- While you work, run the test files you changed with `npm test -- <file>`. Before publishing, run all tests with `npm run test`, which can take many minutes for a large game.
+- A `ponytail:` comment marks a deliberate limit and names what would lift it. Write one where you leave a limit on purpose.
+- When an error comes from Spawnite rather than the game's code and no guide page explains it, read the guide page `learn/report-a-problem`. Search https://github.com/spawnite/feedback by the symptom and the error's text first, closed issues included, and show the creator anything you would post there, a report's complete draft, a comment or a reaction, and post it only once the creator approves. Private details go to creators@spawnite.com, never into a public report.
+- When a command or a tool's reply ends with a line saying a newer Spawnite is out, run `npx -y @spawnite/cli upgrade` before you build more: it moves every `@spawnite` package together and prints each name that changed and what to write instead.
+
+## How to work
+
+Finish one small change and see it work before you start the next. The tools named here belong to the Spawnite MCP. Without the MCP, run `npx -y @spawnite/cli --help` to list the commands that do most of the same steps.
+
+When your session has no Spawnite tools, say so to the creator in one sentence before you build. Say what is missing, that `npx -y @spawnite/cli plugin install` adds it for their next session, and that you go on with the commands, which cover most of the tools. When the Spawnite server is set up and failed to connect, give the creator its error and the fix the error names instead. Missing tools never mean a step is not allowed, and never a reason to write by hand a file that a command writes. When a step has no command, say so too before you write its file by hand.
+
+1. Say what done looks like before you build.
+    - For a rule, write the test first and watch it fail.
+    - For a look, write one sentence and pick the camera you will shoot from. If the game has a shot list and no reference yet, take a baseline before you edit. Start a headless playtest as in step 3 and check the opening view with `screenshot`. Call `compare_shots` with `accept: true` and open the reference images it names. Leave out `session` when the screenshot used `start_playtest`. With no `session` and none running, `compare_shots` starts a session of its own and stops it after, which a room game's shots need, or use a fresh `director` session for each accept or compare.
+        - Without the MCP, run `npx -y @spawnite/cli play start`, then `npx -y @spawnite/cli play compare --accept`, then `npx -y @spawnite/cli play stop`, and the same with `compare` in place of `compare --accept` after the edit: a room game's shots compare only after a fresh start.
+        - A shot that holds something moving between runs, such as a spinning object, can fail past 1%: frame the shot away from it, or give that shot its own `share` in `test/shots.json`, such as `0.08` for 8%.
+2. Build it, and mount it in a scene.
+3. Run it and look.
+    - For a rule, run the test. A test that fails with "a borrowed record ends with its entity's trait" read a trait's values after removing that trait or destroying its entity: copy what the rule needs into variables before the removal. The game's `test/setup.ts` makes the tests catch this as a playtest's room does, so keep it in the Vite config's `setupFiles`.
+    - For a look, call `start_playtest` with `tab: false`, then `screenshot`.
+    - For anything that moves, call `timeline`.
+    - For a model's rig or clips, call `check_model` as `make_model`'s reply names it, and report every fault the sheet shows.
+    - For hit zones that follow a model's bones, run `npx -y @spawnite/cli play hit-zones` on the playtest and report its worst gap. It fails where a drawn zone stood off where shots are judged for too long, and says not checked where it could not compare such a model: fix the cause it names, or bring a body of the model into view, and run it again.
+    - For something that first appears or changes in play, such as an enemy, an item, a placed piece or a HUD effect, profile its first use: a frame that waits on a shader or an effect as it first builds is a stutter every player meets. Adapt `npx -y @spawnite/cli play profile --drive idle --hitch 25 --press KeyE@1` to the controls that reach it, adding `--trace` for a HUD effect, and check that the action happened, such as by a `spawn` mark in the output. Read the hitches after the loading screen lifts as the guide page `engine/testing/hitches` says, and report an action the run did not reach as untested.
+    - When the result is wrong, call `describe_entity` and `read_console`.
+
+    Say what passed, what failed, and what is unproven.
+
+4. Fix it and shoot again from the same camera. When the result is right, keep it:
+    - For a rule, keep the test.
+    - For a look with `test/shots.json`, call `compare_shots` after each change. Call it with `accept: true` to keep an intentional change after you inspect the frame.
+5. Stop after three tries that get no closer, and ask the creator. Show the shots, say what still differs, and offer choices.
+
+## The store page
+
+In `package.json`, set `spawnite.store.name` to the title players see on the loading screen. It starts as the folder name. Set `spawnite.store.capture.file` to the image to show behind it.
+
+In `spawnite.store`, set `genre` and up to five ordered `tags` (at most one second genre) using exact ids from [Publishing](https://wiki.spawnite.com/platform/publishing/store-page/#pick-a-genre-and-tags). Pick what the player spends most of a full session doing. If two fit the same play, take the narrower one, and you may put the other in `tags`. On a tie, ask the creator.
+
+- Placing towers is Strategy. Winning aim duels is Shooter.
+- Keeping yourself alive is Survival. Directing others to hold out is Strategy.
+- Choose Party when a crowd competes over short obstacle courses and the slowest drop out each round. Choose Platformer when clearing the course is the challenge. This line never overrides Shooter for a battle royale with guns.
+- Long fights whose gear serves the next fight are Action, with `rpg` in the tags.
+- Action, Adventure and Arcade are for a game no other line fits.
+- Where a game has two separate modes and neither fills most sessions, that is a tie. Ask the creator, and with nobody to ask take the first mode the game offers a new player, and say which you picked.
+
+## The engine's guide pages
+
+<!-- BEGIN:spawnite-engine-index -->
+The engine's guide pages, matched to the installed engine, are under node_modules/@spawnite/engine/dist/wiki/engine/, each <folder>/<page>.md or .mdx:
+ai/: metadata (game state tree for an agent)
+audio/: sound (play a sound effect and check it played), voice (voice chat in multiplayer)
+behaviours/: abilities (spell casting), bob (bobbing coin), carrying (sell carried goods at a counter), chase (enemy that chases the player), cooldowns (ability cooldown), dialog (npc dialogue), health (player death and respawn), hit-marker (hit marker), interact (press e to interact), inventory (inventory backpack with stacking item slots), lock (locked door), loot (enemy drops loot), orders (order a specific npc to a place), pickup (coin pickup), resources (mana or stamina bar), routines (npc patrol route), spin (spinning coin), stats (character stats), storage (chest or stash), targeting (tab target an enemy), track-mover (kart or sled steering), track-trigger (lap counting), trigger (trigger zone), wallet (give the player coins), your-own (write my own behaviour)
+behaviours/weapon/: aim-assist (aim assist on mobile), hit-zones (headshot damage), impacts (bullet impact effects), index (every player's gun in a co-op shooter), shot-rules (stop cheating players hitting), spread-and-crosshair (bullet spread and recoil)
+entities/camera/: aim (aim down sights), follow (camera goes through walls), index (third person camera), views (side-scroller camera)
+entities/: character-pose (reload one arm while the other aims), cosmetics (sell skins and outfits), enemy (make an enemy), npc (add an npc)
+entities/entity/: clips (play a model's animation), index (put an object in the world), materials (tint a model), models (load a 3d model), spawn (spawn enemies on a timer), state (add my own behaviour)
+entities/navigation/: index (navigation and pathfinding), large-maps (large map navmesh), npc-movement (npc stuck at a gap), walk-to-a-point (walk an npc to a point)
+entities/player/: aim (aim the arm at the crosshair), animation (my own run animation), collisions (walk through players), control (let a player drive a kart), held-items (hold a sword in the hand), index (add a player character), jump-crouch-sprint (player jump or double jump), look (change the player's model), movement-code (only jump while wearing wings), movement (change player speed), pose-bones (move a bone in code), respawn (where do players spawn)
+errors/: index (Every code the engine's errors carry in this version, each with its page)
+graphics/: 2d-frame (make a 2D game), bake-a-sprite-sheet (3D model to sprite sheet), block-maps (make a block terrain), camera-2d (make a 2D game), character-silhouettes (see the player behind a wall), crt-material (old tv screen), energy-orb-material (glowing orb pickup), exposure-weight (a glow the same at noon and night), flame (lantern flame), glow-sprites (distant glowing lights), idle-motion (boat rocking on water), instanced-model (many copies of one model), light-highlights (glare on glossy paint), motes (dust in sunbeams), painted-surface (a painterly look like Firewatch or Dredge), particles (explosion or burst of particles), pixel-art-as-code (import a pxl file), pixel-art-look (pixel art from 3D models), pixel-textures (pixel art texture), pixel-water-material (pixel art water), point-lights (lamppost lit at night), portal-material (portal to the next level), post-processing (bloom glow), renderer (stencil buffer for a portal mask), rim-light (rim light from a low sun), shader (custom shader), side-scroller (make a platformer), sprites (import an Aseprite sheet), tile-maps (make a tile map), track-scatter (trees beside a road), track-surface (race track ground), water-material (lake or sea water), waterfall-material (waterfall), weather (make it rain or snow), webgpu (run my game on webgpu)
+graphics/diorama-village/: farm (farming sim crops), guide (farm HUD and goal guide), index (pixel village kit), villagers (villager daily schedule), world (houses, barn and windmill)
+graphics/ground-and-foliage/: grass-distance (grass ends in a line far off), grass (lush grass with flowers), index (ground texture normal map), leaves (tree leaves lit as one crown)
+graphics/looks/: color-grading (color grading), day-cycle (day and night cycle), fog (add fog to a scene), index (pick a look for my scene), light-mask (darken an area), lights-and-shadows (torch light), sky-and-sun (skybox)
+input/: index (key bindings), settings-keys (free shift for a sprint)
+physics/: bodies (static vs dynamic vs kinematic), colliders (add a collider), flight (volleyball or a thrown ball), index (make a ball bounce), joints (hinge a door on its post), move-a-body (kick a ball), raycasts-and-contacts (raycast)
+structure/: block-worlds (a minecraft-like game), building (let players build), events (react to an event), leaderboards (leaderboard), levels (level progression), live-state (double coins weekend), logic-and-views (server code versus client code), map-objects (a catalogue of props a map places), parties (party of friends), plugins (add a plugin to my game), products (in-game shop selling items for Spawnites), rate-safety (fire faster than once a step), scene (switch scenes), states (boss fight phases), systems (run code every tick), teams (team deathmatch), track-level (racing level file)
+structure/game/: index (game root component), loading-screen (loading progress bar), page-and-address (game page url parameters), restart-and-leave (restart button), shader-warm-up (shader stutter on first draw)
+structure/landscape/: day-clock (set the time of day), ground-in-play (paint the ground in play), index (create a game map), maps (add my own map), sea (sea level)
+structure/match/: courts (several courts in one room), drops-and-forfeits (reconnect to my match seat), index (timed match), queue-match (match from a queue), race (race with laps), results (match end screen), start-in-a-room (start a match in a room)
+structure/saves/: change-a-saves-shape (migrate old saves), declare-a-save (save my game's own state), deposits (send coins to another room), index (save progress between sessions), keyed-records (shared guild bank), time-while-closed (grow crops while closed), when-saves-are-written (save at the end of a level), where-saves-go (carry gear between worlds), world-entities (save a world players build), worlds (save a world between rooms)
+testing/: agent-state (step the game from an agent), balance (check my game's difficulty), boot-smoke (check my built game loads), capacity (room capacity), counting (counters), dev-server (development server routes), devtools-wiki (my game's wiki), devtools (dev mode or cheats), directing (move the camera in a replay), director (automate player input), editing (rewind play), errors (an error from the engine), frame (game runs slowly), headless (headless tests), hitches (game stutters), joins (test multiplayer connection), keeping-content-cheap-to-draw (find costly draw calls), network-tests (simulate lag in a test), performance (check performance on main), pose-check (broken joints in a pose), processes (stop a test server), replay-continue (why a continue comes back exactly), replay-storage (where replays are stored), replay (replay a playtest), review-an-animation (show the creator an animation), runs (test a game with bots), scenarios (same setup each run), which-tool (how to test my game)
+testing/measuring/: compare (compare two builds), counts (check draw counts), index (measure game performance), timing (time a stretch of code)
+ui/: action-bar (ability buttons), bar (health bar), billboard (marker over a quest giver), button (game button), canvas-hover (hover highlight), canvas-tap (tap to select a building), controls (slider control), counter (score counter), cursor-and-fullscreen (capture the mouse), damage-feedback (damage indicator), devtools-panel (debug panel for an entity), drag-and-drop (drag and drop in a game ui), floating-text (damage numbers), glass (liquid glass), graphics-quality (graphics quality setting), heading (game title text), hud (heads up display), icon (hud icons), image (item sprite in the ui), index (draw game ui), joystick (mobile touch controls), list (long scrolling list), map (world map), modal (pause menu), panel (put ui in a screen corner), settings (settings menu), tap (jump button on a phone), text (text over the game), theme (restyle all the ui), touch-controls (touch control for a key), tutorials (tutorial), window (inventory window)
+A link in a page that starts with /engine/ is a page under that folder; a link to https://wiki.spawnite.com is a page on the hosted wiki, which the Spawnite MCP's read_wiki also returns by that address.
+<!-- END:spawnite-engine-index -->
+
+## Playing the game
+
+- As soon as the game plays, and before you change it, start `npm run dev` in the background so it keeps running, unless it already runs. On Windows, start it from PowerShell with no window: `New-Item -Force -ItemType Directory .spawnite | Out-Null; Start-Process cmd.exe -ArgumentList '/c','npm run dev' -WindowStyle Hidden -RedirectStandardOutput .spawnite\dev.log -RedirectStandardError .spawnite\dev-errors.log -PassThru`. It prints the process id. Its output, the address included, goes to those two logs in `.spawnite`, which git leaves out, and `taskkill /PID <id> /T /F` stops it. Give the creator the address it prints in one sentence: they can keep that tab open to watch each change land. Leave it running until they ask you to stop it. Start it when the creator is away too, and give the address again when you hand back: only a creator who says they do not want to watch gets no server.
+- For a room game, `npm run dev` starts its room and stops it when the dev server stops.
+- Another game's dev server may already hold the usual ports. Then `npm run dev` takes the next free page port, such as `http://localhost:5174/`, and a free port for the room, and its output says so. Give the creator the address this game's dev server printed, never one from memory.
+- Your own checks run on a headless page, `start_playtest` with `tab: false`, never on the creator's tab, in rooms of their own. So after a change, before you tell the creator to look, read the dev server's output: an error, or a `[room]` line that says the room failed or stopped, means the creator's page is broken too.
+- The creator judges how the game feels on the dev server's page that `npm run dev` serves, which runs React's production build, the build players get. `npx -y @spawnite/cli play start` and your playtests serve React's development build, with React's warnings, for debugging a component. `npx -y @spawnite/cli play start --person` opens a separate playtest on the build players get. Set `SPAWNITE_REACT_BUILD=development` before `npm run dev` for React's warnings.
+- On the dev server, F8 marks a moment the creator wants you to see; read it with `replay`. A built page keeps no replay.
+- The key left of 1 opens the devtools: on the dev server, at the address `npx -y @spawnite/cli build --serve 4510` prints, and on the published game for the creator alone, signed in. They hold a free camera, the light at any hour, the world's time and weather, and the game's own panels. `?devtools=off` in the address shows a page as a player gets it.
+- The devtools guide page, `engine/testing/devtools`, lists the tools on each page and how to add a panel, an action or a command only the creator may send.
+- After you change the map for the creator, such as a prop moved or a hill flattened, offer the editor in one line, once a session: on the dev server's page, the **spawnite** button, then Map, changes the map by hand. The guide page `learn/edit-your-map` says how. Make the edit the creator asked for first, never in place of it. A spot the creator sends from the ground's menu reaches you with its coordinates.
+
+## Backup
+
+Nothing backs this project up until it is pushed: the platform keeps the builds a creator publishes, never this folder. When the project has no remote yet, offer the creator a GitHub repository for it. Before you make one, name where it goes, whether it is private or public, and that it holds every file the commits hold, then create it only on their yes, private by default, such as with `gh repo create --private`. Keep an existing remote as it is. Push after each session's work.
+
+A commit needs a name and an email in git's config, and a fresh install of git has neither. Where `git var GIT_COMMITTER_IDENT` fails, ask the creator for their name and email, then run `git config --global user.name "Their Name"` and `git config --global user.email "their@example.com"`.

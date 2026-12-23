@@ -1,0 +1,18 @@
+/*  The house look. The engine re-exports the primitives, but a bundler drops
+    a stylesheet imported by a module it treats as side-effect-free, so the
+    game names it. */
+@import "@spawnite/ui/styles.css";
+
+/*  Game fills its parent, so the page's root takes the whole screen. */
+#root {
+    height: 100dvh;
+}
+
+/*  The loading screen in the storm's own colours: its cloud and the game's bone. */
+:root {
+    --color-loading-background: #14191b;
+    --color-loading-bar: #ffb03a;
+    --color-loading-track: rgb(243 234 217 / 22%);
+    --color-loading-text: #f3ead9;
+    --color-loading-label: rgb(243 234 217 / 82%);
+}

@@ -1,0 +1,78 @@
+{
+    "visor-bot.glb": {
+        "name": "Visor bot",
+        "category": "characters",
+        "tags": [
+            "robot",
+            "humanoid",
+            "player"
+        ],
+        "style": "stylized",
+        "licence": "platform",
+        "author": {
+            "name": "Spawnite"
+        },
+        "surface": "metal",
+        "credit": "Visor bot by Spawnite, free on Spawnite"
+    },
+    "land-ground.webp": {
+        "name": "Land ground scans",
+        "category": "textures",
+        "tags": [
+            "ground",
+            "scan"
+        ],
+        "style": "realistic",
+        "licence": "cc0",
+        "author": {
+            "name": "Amal Kumar, Charlotte Baglioni, Jenelle van Heerden, Rob Tuytel"
+        },
+        "page": "https://polyhaven.com",
+        "credit": "Withered Grass by Charlotte Baglioni from Poly Haven, CC0; Sparse Grass by Amal Kumar from Poly Haven, CC0; Farm Soil by Amal Kumar from Poly Haven, CC0; Brown Mud 03 by Rob Tuytel from Poly Haven, CC0; Asphalt 02 by Rob Tuytel from Poly Haven, CC0; Gravel Floor by Jenelle van Heerden and Matterfield from Poly Haven, CC0"
+    },
+    "land-ground-detail.webp": {
+        "name": "Land ground detail scans",
+        "category": "textures",
+        "tags": [
+            "ground",
+            "scan"
+        ],
+        "style": "realistic",
+        "licence": "cc0",
+        "author": {
+            "name": "Amal Kumar, Charlotte Baglioni, Jenelle van Heerden, Rob Tuytel"
+        },
+        "page": "https://polyhaven.com",
+        "credit": "Withered Grass by Charlotte Baglioni from Poly Haven, CC0; Sparse Grass by Amal Kumar from Poly Haven, CC0; Farm Soil by Amal Kumar from Poly Haven, CC0; Brown Mud 03 by Rob Tuytel from Poly Haven, CC0; Asphalt 02 by Rob Tuytel from Poly Haven, CC0; Gravel Floor by Jenelle van Heerden and Matterfield from Poly Haven, CC0"
+    },
+    "land-build.webp": {
+        "name": "Land build scans",
+        "category": "textures",
+        "tags": [
+            "building",
+            "scan"
+        ],
+        "style": "realistic",
+        "licence": "cc0",
+        "author": {
+            "name": "Charlotte Baglioni, Dario Barresi, Jenelle van Heerden, Rob Tuytel"
+        },
+        "page": "https://polyhaven.com",
+        "credit": "Weathered Planks by Dario Barresi and Dimitrios Savva from Poly Haven, CC0; White Planks Clean by Rob Tuytel from Poly Haven, CC0; Worn Corrugated Iron by Jenelle van Heerden and Dimitrios Savva from Poly Haven, CC0; Rusty Corrugated Iron by Charlotte Baglioni from Poly Haven, CC0; Roof Slates 02 by Rob Tuytel from Poly Haven, CC0; Red Brick by Rob Tuytel from Poly Haven, CC0; Bark Brown 02 by Rob Tuytel from Poly Haven, CC0"
+    },
+    "land-build-detail.webp": {
+        "name": "Land build detail scans",
+        "category": "textures",
+        "tags": [
+            "building",
+            "scan"
+        ],
+        "style": "realistic",
+        "licence": "cc0",
+        "author": {
+            "name": "Charlotte Baglioni, Dario Barresi, Jenelle van Heerden, Rob Tuytel"
+        },
+        "page": "https://polyhaven.com",
+        "credit": "Weathered Planks by Dario Barresi and Dimitrios Savva from Poly Haven, CC0; White Planks Clean by Rob Tuytel from Poly Haven, CC0; Worn Corrugated Iron by Jenelle van Heerden and Dimitrios Savva from Poly Haven, CC0; Rusty Corrugated Iron by Charlotte Baglioni from Poly Haven, CC0; Roof Slates 02 by Rob Tuytel from Poly Haven, CC0; Red Brick by Rob Tuytel from Poly Haven, CC0; Bark Brown 02 by Rob Tuytel from Poly Haven, CC0"
+    }
+}

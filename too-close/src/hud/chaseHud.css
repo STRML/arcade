@@ -1,0 +1,661 @@
+.chase {
+    --unit: min(1vw, 1.78vh);
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    font-family: "Archivo", "Arial Narrow", sans-serif;
+    font-stretch: 74%;
+    font-weight: 700;
+    color: #f3ead9;
+    font-size: calc(var(--unit) * 1.35);
+    line-height: 1;
+    text-shadow: 0 1px 6px rgb(8 10 10 / 75%);
+}
+.chase-board {
+    position: absolute;
+    left: calc(var(--unit) * 2);
+    /* Under the app's own controls, which hold the corner. */
+    top: max(calc(var(--unit) * 2), calc(var(--game-inset-top-left-height, 0px) + var(--unit) * 0.7));
+    width: calc(var(--unit) * 15.5);
+    font-size: calc(var(--unit) * 1.75);
+    font-weight: 800;
+}
+.chase-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: calc(var(--unit) * 2.2);
+    padding: 0 calc(var(--unit) * 0.7) 0 0;
+    margin-bottom: 2px;
+    background: rgb(10 12 12 / 46%);
+}
+.chase-row-fill {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+}
+.chase-chip {
+    position: relative;
+    width: calc(var(--unit) * 0.5);
+    align-self: stretch;
+    flex: none;
+}
+.chase-row-name {
+    position: relative;
+    flex: 1;
+    padding-left: calc(var(--unit) * 0.7);
+}
+.chase-row-time {
+    position: relative;
+    font-variant-numeric: tabular-nums;
+}
+.chase-row-rate {
+    position: relative;
+    display: none;
+    width: calc(var(--unit) * 1.05);
+    height: calc(var(--unit) * 1.15);
+    margin-right: calc(var(--unit) * 0.6);
+    background: #f3ead9;
+    clip-path: polygon(0 0, 100% 0, 66% 48%, 60% 100%, 42% 100%, 36% 48%);
+}
+.chase-row.is-lead .chase-row-rate {
+    display: block;
+}
+.chase-row.is-mine.is-pale .chase-row-rate {
+    background: #14100b;
+}
+.chase-speaks {
+    position: relative;
+    display: none;
+    height: 0.82em;
+}
+.chase-speaks svg {
+    display: block;
+    width: auto;
+    height: 100%;
+}
+.is-speaking > .chase-speaks {
+    display: block;
+}
+.chase-row > .chase-speaks {
+    margin-right: calc(var(--unit) * 0.6);
+}
+/* Beside the name, which keeps its place over the truck. */
+.chase-tag > .chase-speaks {
+    position: absolute;
+    left: 100%;
+    top: 0;
+    height: calc(var(--unit) * 1.65);
+    margin-left: calc(var(--unit) * 0.35);
+}
+.chase-row.is-mine {
+    height: calc(var(--unit) * 2.6);
+    font-size: 1.14em;
+}
+.chase-row.is-mine .chase-row-fill {
+    opacity: 1;
+}
+.chase-row.is-lead:not(.is-mine) .chase-row-fill {
+    top: auto;
+    height: calc(var(--unit) * 0.28);
+    opacity: 1;
+}
+.chase-row.is-mine.is-pale {
+    color: #14100b;
+    text-shadow: none;
+}
+.chase-clock {
+    position: absolute;
+    right: calc(var(--unit) * 2);
+    top: calc(var(--unit) * 1.7);
+    font-size: calc(var(--unit) * 2.7);
+    font-variant-numeric: tabular-nums;
+}
+.chase-big b {
+    filter: brightness(1.35) saturate(1.05);
+}
+.chase-moment {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 13%;
+    text-align: center;
+    opacity: 0;
+    transition: opacity 0.25s;
+}
+.chase-moment.is-in {
+    opacity: 1;
+}
+.chase-big {
+    font-size: calc(var(--unit) * 3.3);
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+.chase-moment.is-in[data-tone="bad"] .chase-big,
+.chase-moment.is-in[data-tone="good"] .chase-big {
+    animation: chase-hit 0.32s cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+.chase-moment[data-tone="count"] .chase-big {
+    font-size: calc(var(--unit) * 11);
+}
+@keyframes chase-hit {
+    from {
+        transform: scale(1.5);
+        opacity: 0;
+    }
+}
+.chase-small {
+    margin-top: calc(var(--unit) * 0.5);
+    font-size: calc(var(--unit) * 2);
+}
+.chase-foot {
+    text-shadow: 0 0 calc(var(--unit) * 0.9) rgb(8 10 10 / 75%);
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--unit) * 2.1);
+    width: calc(var(--unit) * 42);
+    transform: translateX(-50%);
+}
+.chase-state {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding-left: calc(var(--unit) * 2.8);
+    margin-bottom: calc(var(--unit) * 1.5);
+}
+.chase-state-name {
+    font-size: calc(var(--unit) * 3);
+    font-weight: 800;
+    filter: brightness(1.35);
+}
+.chase-state-far {
+    font-size: calc(var(--unit) * 4.4);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+.chase-line {
+    position: relative;
+    height: calc(var(--unit) * 0.8);
+    background: rgb(10 12 12 / 62%);
+}
+.chase-line-lift {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: repeating-linear-gradient(-60deg, #d9371c 0 6px, #7d1c0d 6px 12px);
+}
+.chase-line-funnel {
+    position: absolute;
+    left: calc(var(--unit) * -1.4);
+    bottom: 0;
+    width: calc(var(--unit) * 2.8);
+    height: calc(var(--unit) * 3.1);
+    background: linear-gradient(#e9e3d6, #a9a090);
+    clip-path: polygon(0 0, 100% 0, 78% 28%, 86% 34%, 66% 58%, 70% 64%, 56% 100%, 46% 100%, 40% 66%, 30% 60%, 30% 34%, 12% 26%);
+}
+.chase-line-gap {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: rgb(243 234 217 / 42%);
+}
+.chase-pip {
+    position: absolute;
+    top: 50%;
+    width: calc(var(--unit) * 1.05);
+    height: calc(var(--unit) * 1.9);
+    margin-left: calc(var(--unit) * -0.52);
+    transform: translateY(-50%);
+    background: var(--paint);
+    box-shadow: 0 0 0 1.5px rgb(8 10 10 / 80%);
+}
+.chase-pip.is-mine {
+    height: calc(var(--unit) * 3.2);
+    width: calc(var(--unit) * 1.4);
+    margin-left: calc(var(--unit) * -0.7);
+    box-shadow: 0 0 0 2px #f3ead9;
+    z-index: 2;
+}
+.chase-pip.is-lead::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: calc(var(--unit) * -1.15);
+    width: calc(var(--unit) * 1.1);
+    height: calc(var(--unit) * 0.7);
+    transform: translateX(-50%);
+    background: var(--paint);
+    filter: brightness(1.3);
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.chase-pip.is-up {
+    opacity: 0.35;
+}
+.chase-pip-label {
+    display: none;
+}
+.chase-tools {
+    display: flex;
+    justify-content: center;
+    gap: calc(var(--unit) * 2.4);
+    max-height: calc(var(--unit) * 4);
+    margin-top: calc(var(--unit) * 1.5);
+}
+.chase-tools.is-known {
+    opacity: 0;
+    max-height: 0;
+    margin-top: 0;
+    transition:
+        opacity 0.8s,
+        max-height 0.6s 0.8s,
+        margin-top 0.6s 0.8s;
+}
+.chase-tool {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--unit) * 0.7);
+    opacity: 0.6;
+}
+.chase-tool.is-ready {
+    opacity: 1;
+}
+.chase-key {
+    padding: calc(var(--unit) * 0.38) calc(var(--unit) * 0.62);
+    font-size: calc(var(--unit) * 1.15);
+    color: #14110c;
+    background: #f3ead9;
+    text-shadow: none;
+    white-space: pre;
+}
+.chase-tool-label {
+    font-size: calc(var(--unit) * 1.3);
+    margin-bottom: calc(var(--unit) * 0.35);
+}
+.chase-tool-bar {
+    width: calc(var(--unit) * 7);
+    height: calc(var(--unit) * 0.4);
+    background: rgb(10 12 12 / 62%);
+}
+.chase-tool-fill {
+    height: 100%;
+    transform-origin: left;
+    background: #f3ead9;
+}
+.chase-tag {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    white-space: nowrap;
+}
+.chase-tag-name {
+    font-size: calc(var(--unit) * 1.65);
+    font-weight: 800;
+    padding-bottom: calc(var(--unit) * 0.3);
+    border-bottom: calc(var(--unit) * 0.28) solid var(--paint);
+}
+.chase-run {
+    position: absolute;
+    left: 0;
+    top: 0;
+    font-size: calc(var(--unit) * 3.9);
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    padding-bottom: calc(var(--unit) * 0.35);
+    border-bottom: calc(var(--unit) * 0.4) solid var(--paint);
+}
+.chase.is-lined .chase-foot,
+.chase.is-lined .chase-board,
+.chase.is-lined .chase-clock,
+.chase.is-over .chase-run {
+    display: none;
+}
+.chase-tag.is-winding .chase-tag-name {
+    color: #14110c;
+    text-shadow: none;
+    background: var(--paint);
+    padding: calc(var(--unit) * 0.3) calc(var(--unit) * 0.5);
+}
+.chase-over {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: max(calc(var(--unit) * 4.6), calc(var(--game-inset-top-left-height, 0px) + var(--unit) * 0.7)) calc(var(--unit) * 5) calc(var(--unit) * 4.6);
+    background: linear-gradient(100deg, rgb(12 15 17 / 74%), rgb(12 15 17 / 44%) 40%, transparent 66%);
+    opacity: 0;
+}
+.chase.is-over .chase-over {
+    opacity: 1;
+    transition: opacity 0.4s 0.6s;
+}
+.chase.is-over .chase-foot,
+.chase.is-over .chase-moment,
+.chase.is-over .chase-tags,
+.chase.is-over .chase-board,
+.chase.is-over .chase-clock {
+    opacity: 0;
+    transition: opacity 0.3s;
+}
+.chase-over-head {
+    margin-bottom: calc(var(--unit) * 2.2);
+    font-size: calc(var(--unit) * 9);
+    font-stretch: 62%;
+    font-weight: 900;
+    line-height: 0.85;
+    letter-spacing: -0.02em;
+}
+/* Everybody's score as a bar of their own paint, the winner's the longest. */
+.chase-over-row {
+    display: flex;
+    align-items: center;
+    /* Twelve fit as eight do, over the buttons. */
+    height: calc(var(--unit) * min(3.3, 26 / var(--rows)));
+    margin-bottom: calc(var(--unit) * 0.45);
+    font-size: calc(var(--unit) * 2.2);
+}
+.chase-over-rank {
+    width: calc(var(--unit) * 3.3);
+    font-variant-numeric: tabular-nums;
+    opacity: 0.7;
+}
+.chase-over-name {
+    width: calc(var(--unit) * 11);
+}
+.chase-over-bar {
+    align-self: stretch;
+    width: calc(var(--unit) * 26 * var(--share));
+    min-width: calc(var(--unit) * 0.4);
+    transform-origin: left;
+}
+.chase.is-over .chase-over-bar {
+    animation: chase-over-grow 0.9s 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@keyframes chase-over-grow {
+    from {
+        transform: scaleX(0);
+    }
+}
+.chase-over-time {
+    margin-left: calc(var(--unit) * 1);
+    font-variant-numeric: tabular-nums;
+}
+/* Your own row, found at a glance among twelve. */
+.chase-over-row.is-mine {
+    height: calc(var(--unit) * min(4.2, 31 / var(--rows)));
+    font-size: calc(var(--unit) * 2.7);
+}
+@media (prefers-reduced-motion: reduce) {
+    .chase.is-over .chase-over-bar {
+        animation: none;
+    }
+}
+/* What a second is worth at each distance, on the line. */
+.chase-line-zone {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-right: 2px solid rgb(8 10 10 / 85%);
+    background: rgb(243 234 217 / 10%);
+}
+.chase-line-zone[data-times="1"] {
+    border-right: 0;
+}
+.chase-line-zone[data-times="3"] {
+    background: rgb(255 176 58 / 62%);
+}
+.chase-line-zone[data-times="2"] {
+    background: rgb(255 176 58 / 30%);
+}
+.chase-line-times {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(var(--unit) * 1.75);
+    text-align: center;
+    font-size: calc(var(--unit) * 1.5);
+    font-weight: 800;
+    opacity: 0.62;
+}
+.chase-line[data-lit="1"] [data-times="1"],
+.chase-line[data-lit="2"] [data-times="2"],
+.chase-line[data-lit="3"] [data-times="3"] {
+    background: var(--lead);
+}
+.chase-line[data-lit="1"] [data-times="1"] .chase-line-times,
+.chase-line[data-lit="2"] [data-times="2"] .chase-line-times,
+.chase-line[data-lit="3"] [data-times="3"] .chase-line-times {
+    opacity: 1;
+    font-size: calc(var(--unit) * 2.1);
+    /* Whoever scores at that rate. */
+    color: color-mix(in srgb, var(--lead) 82%, white);
+}
+.chase-tools {
+    padding-top: calc(var(--unit) * 1.6);
+}
+.chase-tools.is-known {
+    padding-top: calc(var(--unit) * 2.2);
+}
+.chase-run {
+    display: flex;
+    align-items: baseline;
+    gap: calc(var(--unit) * 0.8);
+}
+.chase-run-times {
+    font-size: calc(var(--unit) * 2.6);
+    color: #ffc46b;
+}
+.chase-run[data-times="3"] .chase-run-times {
+    font-size: calc(var(--unit) * 4.2);
+}
+/* The place on my own car: the third small and quiet, the closest in full. */
+.chase-run[data-times="place"] .chase-run-times {
+    color: #fff;
+}
+.chase-run[data-rank="2"] {
+    font-size: calc(var(--unit) * 3.1);
+}
+.chase-run[data-rank="3"] {
+    font-size: calc(var(--unit) * 2.4);
+    border-bottom-width: calc(var(--unit) * 0.25);
+}
+.chase-run[data-rank="3"] .chase-run-times {
+    font-size: calc(var(--unit) * 2.1);
+}
+.chase-run.is-up > * {
+    /* The number grows to the left and the place to the right, never over
+       each other. */
+    transform-origin: 100% 100%;
+    animation: chase-up 0.5s cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+.chase-run.is-up > .chase-run-times {
+    transform-origin: 0 100%;
+}
+@keyframes chase-up {
+    from {
+        scale: 1.9;
+        filter: brightness(2.2);
+    }
+}
+/* My place under the car: it takes my paint, more of it with each step up. */
+.chase-state[data-rank="3"] .chase-state-name,
+.chase-state[data-rank="2"] .chase-state-name,
+.chase-state[data-rank="1"] .chase-state-name {
+    border-bottom: calc(var(--unit) * 0.25) solid var(--paint);
+}
+.chase-state[data-rank="2"] .chase-state-name {
+    border-bottom-width: calc(var(--unit) * 0.42);
+}
+.chase-state[data-rank="1"] .chase-state-name {
+    background: var(--paint);
+    border-bottom: 0;
+    padding: calc(var(--unit) * 0.25) calc(var(--unit) * 0.5);
+}
+/* In the wind. */
+.chase-way {
+    position: absolute;
+    left: 50%;
+    bottom: 27%;
+    display: flex;
+    align-items: center;
+    gap: calc(var(--unit) * 0.7);
+    transform: translateX(-50%);
+    font-size: calc(var(--unit) * 1.9);
+    opacity: 0;
+    transition: opacity 0.2s;
+}
+.chase-way.is-in {
+    opacity: 1;
+}
+/* The round's end. */
+.chase-clock.is-near {
+    font-size: calc(var(--unit) * 3.6);
+    color: #ffc46b;
+}
+.chase-clock.is-last {
+    right: 50%;
+    top: calc(var(--unit) * 1.4);
+    transform: translateX(50%);
+    font-size: calc(var(--unit) * 5.6);
+    font-weight: 800;
+    color: #ff5a2c;
+}
+.chase-state.is-pale[data-rank="1"] .chase-state-name {
+    color: #14110c;
+    text-shadow: none;
+}
+
+/* The storm is behind: which way to turn. */
+.chase-find {
+    position: absolute;
+    top: 40%;
+    display: flex;
+    align-items: center;
+    gap: calc(var(--unit) * 0.9);
+    opacity: 0;
+    transition: opacity 0.25s;
+}
+.chase-find.is-in {
+    opacity: 1;
+}
+.chase-find[data-side="left"] {
+    left: calc(var(--unit) * 2);
+}
+.chase-find[data-side="right"] {
+    right: calc(var(--unit) * 2);
+    flex-direction: row-reverse;
+}
+.chase-find-way {
+    width: calc(var(--unit) * 1.5);
+    height: calc(var(--unit) * 2.6);
+    background: #f3ead9;
+    clip-path: polygon(100% 0, 100% 100%, 0 50%);
+}
+.chase-find[data-side="right"] .chase-find-way {
+    transform: scaleX(-1);
+}
+.chase-find-funnel {
+    width: calc(var(--unit) * 3.4);
+    height: calc(var(--unit) * 4);
+    background: #f3ead9;
+    clip-path: polygon(0 0, 100% 0, 78% 28%, 86% 34%, 66% 58%, 70% 64%, 56% 100%, 46% 100%, 40% 66%, 30% 60%, 30% 34%, 12% 26%);
+}
+.chase.is-lined .chase-find,
+.chase.is-over .chase-find {
+    display: none;
+}
+
+/* A tall window: everything larger, and clear of the edges a phone's app
+   covers with its own words. */
+@media (max-aspect-ratio: 1/1) {
+    .chase {
+        --unit: 1.9vw;
+    }
+    .chase-board {
+        top: 9vh;
+    }
+    .chase-clock {
+        top: 9vh;
+    }
+    .chase-moment {
+        top: 24vh;
+    }
+    .chase-foot {
+        bottom: 17.5vh;
+    }
+    .chase-over {
+        justify-content: center;
+    }
+}
+
+/* By finger the thumbs hold the two lower corners (hud/Thumbs.tsx): what the
+   foot says stands over them in a tall window and between them in a wide one.
+   The app's controls and the page's menu button share the top left. */
+.chase.is-touch .chase-tools {
+    display: none;
+}
+.chase.is-touch .chase-foot {
+    width: min(calc(var(--unit) * 42), max(calc(var(--unit) * 30), calc(100vw - 29rem - var(--game-inset-left, 0px) - var(--game-inset-right, 0px))));
+    white-space: nowrap;
+    bottom: calc(var(--unit) * 1.4 + var(--game-inset-bottom, 0px));
+    /* What a second is worth hangs under the line. */
+    padding-bottom: calc(var(--unit) * 3);
+}
+.chase.is-touch .chase-way {
+    font-size: 1.25rem;
+    white-space: nowrap;
+}
+.chase.is-touch .chase-way .chase-key {
+    padding: 0.35em 0.5em;
+    font-size: 1em;
+}
+.chase.is-touch .chase-board {
+    left: calc(var(--unit) * 2 + var(--game-inset-left, 0px));
+    top: max(calc(4.5rem + var(--game-inset-top, 0px)), calc(var(--game-inset-top-left-height, 0px) + 0.75rem));
+}
+.chase.is-touch .chase-clock:not(.is-last) {
+    right: calc(var(--unit) * 2 + var(--game-inset-right, 0px));
+    top: max(calc(var(--unit) * 1.7), calc(var(--game-inset-top-right-height, 0px) + 0.5rem));
+}
+.chase.is-touch .chase-over {
+    padding-left: calc(var(--unit) * 5 + var(--game-inset-left, 0px));
+    padding-top: calc(var(--unit) * 4.6 + var(--game-inset-top, 0px));
+}
+/* Beside the controls: a phone on its side has no height to stand under them. */
+.chase.is-touch .chase-over-head {
+    margin-left: calc(var(--game-inset-top-left-width, 0px) + 3.75rem);
+}
+@media (max-aspect-ratio: 1/1) {
+    .chase.is-touch .chase-foot {
+        width: calc(var(--unit) * 42);
+        bottom: calc(13rem + var(--game-inset-bottom, 0px));
+    }
+    .chase.is-touch .chase-way {
+        bottom: calc(13rem + var(--unit) * 14 + var(--game-inset-bottom, 0px));
+    }
+    .chase.is-touch .chase-board {
+        top: max(9vh, calc(4.5rem + var(--game-inset-top, 0px)), calc(var(--game-inset-top-left-height, 0px) + 0.75rem));
+    }
+    .chase.is-touch .chase-over-head {
+        margin-left: 0;
+    }
+    .chase.is-touch .chase-clock:not(.is-last) {
+        top: max(9vh, calc(4.5rem + var(--game-inset-top, 0px)));
+    }
+}
+/* The smallest phone on its side: under the buttons and not between them. */
+@media (min-aspect-ratio: 1/1) and (max-height: 340px) {
+    .chase.is-touch .chase-foot {
+        bottom: calc(var(--unit) * 0.3);
+        padding-bottom: calc(var(--unit) * 2.4);
+    }
+    .chase.is-touch .chase-state {
+        margin-bottom: calc(var(--unit) * 0.9);
+    }
+}

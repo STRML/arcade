@@ -1,0 +1,53 @@
+import { expect, it } from "vitest";
+import { car, makeCarState, restControls, stepCar } from "../src/car/drive";
+import { makeStormMoment, readStorm } from "../src/storm/path";
+
+const seed = 3;
+const from = 40;
+const storm = makeStormMoment();
+
+/** A car behind the storm, `far` metres off, its nose turned `nose` from away. */
+function placeCar(far: number, nose: number, speed: number) {
+    readStorm(seed, from, storm);
+    const pace = Math.hypot(storm.vx, storm.vz);
+    const awayX = -storm.vx / pace;
+    const awayZ = -storm.vz / pace;
+    const yaw = Math.atan2(-awayX, -awayZ) + nose;
+    const state = makeCarState(storm.x + awayX * far, storm.z + awayZ * far, yaw);
+    state.velocity.set(-Math.sin(yaw) * speed, 0, -Math.cos(yaw) * speed);
+    return state;
+}
+
+function drive(state: ReturnType<typeof placeCar>, seconds: number, input: Partial<typeof restControls>, isStormy = true) {
+    for (let i = 1; i <= seconds * 60; i++) {
+        const now = from + i / 60;
+        stepCar(state, { ...restControls, ...input }, { now, seed, stormSeconds: isStormy ? now : -1, isHeld: false }, 1 / 60);
+    }
+    return Math.hypot(state.velocity.x, state.velocity.z);
+}
+
+it.each([
+    [30, 0],
+    [50, 0],
+    [65, Math.PI / 2],
+])("drives off again after rolling back %i m from the funnel, nose %f from away", (far, nose) => {
+    expect(drive(placeCar(far, nose, -4), 1.5, { throttle: 1 })).toBeGreaterThan(8);
+});
+
+it("comes right round at top speed in under six seconds, and in four with the handbrake", () => {
+    for (const [drift, most] of [
+        [false, 6],
+        [true, 4],
+    ] as const) {
+        const state = placeCar(400, 0, car.roadTopSpeed);
+        let turned = 0;
+        let was = Math.atan2(state.velocity.x, state.velocity.z);
+        for (let i = 0; i < most * 60; i++) {
+            drive(state, 1 / 60, { throttle: 1, steer: 1, drift }, false);
+            const way = Math.atan2(state.velocity.x, state.velocity.z);
+            turned += way - was - Math.PI * 2 * Math.round((way - was) / (Math.PI * 2));
+            was = way;
+        }
+        expect(Math.abs(turned)).toBeGreaterThan(Math.PI * 2);
+    }
+});

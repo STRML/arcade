@@ -1,0 +1,32 @@
+//  The measures every car here shares. The rules, the camera and the hits use
+//  them; model/parts.py shapes the bodies to the same ones. The nose is -z,
+//  the ground y 0.
+
+/** The tire as drawn; model/parts.py shapes it larger. */
+export const tireRadius = 0.4;
+export const tireShaped = 0.444;
+export const axleFront = -1.36;
+export const axleRear = 1.32;
+export const wheelTrack = 0.875;
+
+/** The storm instrument, measured from its foot on the rack as it lies folded
+ *  (model/instrument.py): where the lids hinge, what turns about what, and
+ *  how far each part climbs once it is open. */
+export const instrument = { half: 0.225, floor: 0.1, pivot: 0.13, cups: 0.27, lift: [0.42, 0.88, 1.12] as const };
+/** The foot on the wagon's rack, in the car's own space. */
+export const instrumentFoot = [0, 1.803, 1.32] as const;
+
+/** Where the light leaves the instrument's head, in the car's own space, with
+ *  the instrument `open` (ShownCar.reading) and the head turned `turn` and
+ *  tipped `tip`, on a body whose instrument stands at `foot` (carsView's
+ *  `readHead`). */
+export function readLightPoint(open: number, turn = 0, tip = 0, foot: readonly [number, number, number] = instrumentFoot) {
+    const t = Math.min(1, Math.max(0, (open - 0.2) / 0.8));
+    const small = 0.52 + 0.48 * Math.min(1, Math.max(0, (open - 0.05) / 0.35));
+    const reach = 0.28 * small;
+    return {
+        x: foot[0] - Math.sin(turn) * Math.cos(tip) * reach,
+        y: foot[1] + instrument.pivot * small + instrument.lift[1] * t * t * (3 - 2 * t) + Math.sin(tip) * reach,
+        z: foot[2] - Math.cos(turn) * Math.cos(tip) * reach,
+    };
+}
