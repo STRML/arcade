@@ -1,5 +1,5 @@
 import { AdditiveBlending, BoxGeometry, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, PlaneGeometry, type BufferGeometry } from "three/webgpu";
-import { attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cos, dot, exp, float, Fn, fract, length, Loop, max, min, mix, normalize, positionGeometry, screenCoordinate, smoothstep, texture3D, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cos, dot, exp, float, Fn, fract, If, length, Loop, max, min, mix, normalize, positionGeometry, screenCoordinate, smoothstep, texture3D, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { CarMode } from "../../car/drive";
 import { most, readRow, readSeen, Row, slotNode, turnBy } from "../car/carData";
 import type { ShownCar } from "../scene";
@@ -66,10 +66,14 @@ export function stepBoost(car: ShownCar, seconds: number): Boost {
 export const readBoostLight = /*@__PURE__*/ Fn(([at, way]: [Any, Any]) => {
     const row = readSeen(Row.Boost) as Any;
     const strength = row.x.add(row.y.mul(1.7)) as Any;
-    const to = vec3(float(pipeX).sub(at.x.abs()), float(pipeY).sub(at.y), float(pipeZ + 0.3).sub(at.z)) as Any;
-    const far = dot(to, to) as Any;
-    const faces = clamp(dot(vec3(way.x.mul(at.x.sign()), way.y, way.z), to.div(far.add(0.001).sqrt())).mul(0.8).add(0.2), 0, 1) as Any;
-    return vec3(0.68, 0.3, 0.09).mul(strength).mul(faces).div(far.mul(3.4).add(0.16)).mul(smoothstep(4, 0.5, far));
+    const out = vec3(0).toVar() as Any;
+    If(strength.greaterThan(0.005), () => {
+        const to = vec3(float(pipeX).sub(at.x.abs()), float(pipeY).sub(at.y), float(pipeZ + 0.3).sub(at.z)) as Any;
+        const far = dot(to, to) as Any;
+        const faces = clamp(dot(vec3(way.x.mul(at.x.sign()), way.y, way.z), to.div(far.add(0.001).sqrt())).mul(0.8).add(0.2), 0, 1) as Any;
+        out.assign(vec3(0.68, 0.3, 0.09).mul(strength).mul(faces).div(far.mul(3.4).add(0.16)).mul(smoothstep(4, 0.5, far)));
+    });
+    return out;
 });
 
 const shape = (from: BufferGeometry, each: number) => {
