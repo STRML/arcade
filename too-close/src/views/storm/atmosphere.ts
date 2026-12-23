@@ -148,12 +148,16 @@ const makeOpenSky = (isBare: boolean) => Fn(([rd]: [any]) => {
     //  sky: one heavy lid, with a pale line of air left under it.
     const shut = smoothstep(0.86, 0.42, toward).toVar() as any;
     const open = shut.mul(0.2) as any;
-    const cover = smoothstep(float(0.4).sub(open), float(0.465).sub(open.mul(0.55)), here).mul(mix(smoothstep(0.01, 0.06, up), smoothstep(0.035, 0.16, up.add(small.sub(0.5).mul(0.12))), shut));
-    const lit = clamp(big.sub(bank(spot.add(sunFlat.mul(0.24)))).mul(5.5).add(isBare ? small.sub(0.5) : small.sub(puff(spot.add(sunFlat.mul(0.055)))).mul(2.6)).add(0.34), 0, 1);
+    const cover = smoothstep(float(0.4).sub(open), float(0.465).sub(open.mul(0.55)), here).mul(mix(smoothstep(0.01, 0.06, up), smoothstep(0.035, 0.16, up.add(small.sub(0.5).mul(0.12))), shut)).toVar();
     const sky = skyBehind(rd);
-    const shade = mix(vec3(0.034, 0.05, 0.07), vec3(0.19, 0.095, 0.1), smoothstep(0.45, 0.97, toward));
-    const fire = mix(vec3(0.115, 0.135, 0.165), vec3(2.4, 1.05, 0.38), smoothstep(0.5, 0.96, toward));
-    return mix(sky, mix(shade, fire, lit.mul(lit)), cover.mul(mix(float(0.9), float(0.97), shut)));
+    const cloudCol = sky.toVar();
+    If(cover.greaterThan(0.004), () => {
+        const lit = clamp(big.sub(bank(spot.add(sunFlat.mul(0.24)))).mul(5.5).add(isBare ? small.sub(0.5) : small.sub(puff(spot.add(sunFlat.mul(0.055)))).mul(2.6)).add(0.34), 0, 1);
+        const shade = mix(vec3(0.034, 0.05, 0.07), vec3(0.19, 0.095, 0.1), smoothstep(0.45, 0.97, toward));
+        const fire = mix(vec3(0.115, 0.135, 0.165), vec3(2.4, 1.05, 0.38), smoothstep(0.5, 0.96, toward));
+        cloudCol.assign(mix(sky, mix(shade, fire, lit.mul(lit)), cover.mul(mix(float(0.9), float(0.97), shut))));
+    });
+    return cloudCol;
 });
 
 /** The funnel's axis at height h, xz. */
@@ -219,7 +223,12 @@ const makeFunnel = (isBare: boolean) => Fn(([p]: [any]) => {
     //  Down where the cars are its face is a wall. Higher up it frays: thin
     //  first, in the strands of the finest streaks, and solid only well in.
     const fray = clamp(h.sub(26).div(60), 0, 1).toVar();
-    const lumps = (isBare ? a : texture3D(noise, vec3(p.x.div(95), h.div(80).sub(t.mul(0.03)), p.z.div(95)), 0)).r as any;
+    const lumps = a.r.toVar() as any;
+    if (!isBare) {
+        If(h.greaterThan(17), () => {
+            lumps.assign(texture3D(noise, vec3(p.x.div(95), h.div(80).sub(t.mul(0.03)), p.z.div(95)), 0).r);
+        });
+    }
     //  The cloud's belly hangs round it: over that the funnel is gone, in
     //  lumps, and the cloud goes on in its color.
     const melt = smoothstep(128, 52, h.add(lumps.sub(0.5).mul(70))).toVar() as any;

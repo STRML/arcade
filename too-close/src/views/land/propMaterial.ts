@@ -1,5 +1,5 @@
 import { MeshLambertNodeMaterial, MeshStandardNodeMaterial, Vector3 } from "three/webgpu";
-import { attribute, cameraPosition, clamp, cos, dot, float, floor, Fn, fract, length, max, min, mix, normalGeometry, normalize, positionGeometry, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, step, texture3D, transformNormalToView, uniform, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { attribute, cameraPosition, clamp, cos, dFdx, dFdy, dot, float, floor, Fn, fract, If, length, max, min, mix, normalGeometry, normalize, positionGeometry, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, step, texture3D, transformNormalToView, uniform, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { withAir } from "../air";
 import { particleClock } from "../effects/particles";
 import { readReflectedSky } from "../sky";
@@ -7,7 +7,7 @@ import { stormUniforms } from "../storm/atmosphere";
 import { readStormNoise } from "../storm/noise";
 import { axisOf, bendSheet, bumpNormal, flyFrom, hidesFoot, turnBy } from "./flight";
 import { lies, Skin } from "./pieces";
-import { Build, Ground, readBuildDetail, readBuildScan, readGroundScan } from "./scans";
+import { Build, Ground, readBuildDetailGrad, readBuildScan, readBuildScanGrad, readGroundScanGrad } from "./scans";
 import { readSprays } from "./sprays";
 
 //  One material for everything that stands on the land. The vertex half holds
@@ -26,16 +26,31 @@ const scanBySkin: readonly Build[] = [
  *  the thing's own metres, and `weather`: 0 red boards, 0.45 white, 0.9 bare. */
 export function paintSkin(tint: any, at: any, local: any, own: any, weather: any) {
     const skin = tint.w.add(0.01).toVar() as any;
+    const atDx = dFdx(at).toVar() as any;
+    const atDy = dFdy(at).toVar() as any;
     const noise = readStormNoise();
     const layer = scanBySkin.slice(1).reduce((held: any, value, index) => skin.greaterThan(index + 0.5).select(float(value), held), float(scanBySkin[0] ?? 0)) as any;
     const isBark = isSkin(skin, Skin.Bark);
     const span = float(2).sub(isBark.mul(0.7)) as any;
-    const scan = readBuildScan(at.div(span), layer) as any;
-    const detail = readBuildDetail(at.div(span), layer) as any;
-    const blotch = texture3D(noise, local.mul(vec3(0.21, 0.09, 0.21)).add(own)).r as any;
-    const streak = texture3D(noise, vec3(at.x.mul(0.45), at.y.mul(0.035).add(own), 0.3)).r as any;
     const isBoards = isSkin(skin, Skin.Boards);
+    const isTinOnly = isSkin(skin, Skin.Tin);
     const isScanned = step(0.5, skin).mul(step(skin, Skin.Bark + 0.5)).add(isSkin(skin, Skin.Timber)).add(isSkin(skin, Skin.Sail)) as any;
+    const scan = readBuildScan(at.div(span), layer) as any;
+    const detail = Fn(() => {
+        const res = vec3(0, 0, 0.5).toVar() as any;
+        If(isScanned.greaterThan(0.5), () => {
+            res.assign(readBuildDetailGrad(at.div(span), layer, atDx.div(span), atDy.div(span)));
+        });
+        return res;
+    })();
+    const blotch = texture3D(noise, local.mul(vec3(0.21, 0.09, 0.21)).add(own)).r as any;
+    const streak = Fn(() => {
+        const res = float(0.5).toVar() as any;
+        If(isBoards.add(isTinOnly).greaterThan(0.5), () => {
+            res.assign(texture3D(noise, vec3(at.x.mul(0.45), at.y.mul(0.035).add(own), 0.3), 0).r);
+        });
+        return res;
+    })();
     //  Some barns were never painted, and some only once.
     const bareWood = vec3(0.135, 0.112, 0.09);
     const paint = weather.greaterThan(0.7).select(bareWood, weather.greaterThan(0.3).select(vec3(0.4, 0.38, 0.33), tint.xyz));
@@ -43,17 +58,27 @@ export function paintSkin(tint: any, at: any, local: any, own: any, weather: any
     const bare = smoothstep(0.5, 0.68, streak.mul(0.6).add(blotch.mul(0.3)).add(scan.x.mul(0.06))).mul(isBoards);
     color = mix(color, bareWood.mul(scan), bare.mul(0.8));
     //  Rust runs down tin from its nails and laps.
-    const rust = smoothstep(0.52, 0.66, streak.mul(0.6).add(blotch.mul(0.4))).mul(isSkin(skin, Skin.Tin));
+    const rust = smoothstep(0.52, 0.66, streak.mul(0.6).add(blotch.mul(0.4))).mul(isTinOnly);
     color = mix(color, vec3(0.16, 0.06, 0.025).mul(scan), rust.mul(0.8));
     color = mix(color, color.mul(vec3(1.05, 0.62, 0.42)), isSkin(skin, Skin.Rust));
     color = color.mul(mix(float(1), mix(float(0.7), float(1.12), blotch), isScanned));
     const isHay = isSkin(skin, Skin.Straw);
     //  Stalks laid along the face's own grain: the field's scan, drawn out
     //  twice over so no straw is met again. Sun and rain have grayed the skin.
-    const straws = readGroundScan(vec2(at.x.mul(1.35), at.y.mul(0.42)), float(Ground.Straw)).mul(readGroundScan(vec2(at.x.mul(0.52).add(at.y.mul(0.07)).add(0.31), at.y.mul(0.2)), float(Ground.Straw)).mul(0.7).add(0.3)) as any;
+    const straws = Fn(() => {
+        const res = vec3(1).toVar() as any;
+        If(isHay.greaterThan(0.5), () => {
+            const s1 = readGroundScanGrad(vec2(at.x.mul(1.35), at.y.mul(0.42)), float(Ground.Straw), vec2(atDx.x.mul(1.35), atDx.y.mul(0.42)), vec2(atDy.x.mul(1.35), atDy.y.mul(0.42)));
+            const uv2Dx = vec2(atDx.x.mul(0.52).add(atDx.y.mul(0.07)), atDx.y.mul(0.2));
+            const uv2Dy = vec2(atDy.x.mul(0.52).add(atDy.y.mul(0.07)), atDy.y.mul(0.2));
+            const s2 = readGroundScanGrad(vec2(at.x.mul(0.52).add(at.y.mul(0.07)).add(0.31), at.y.mul(0.2)), float(Ground.Straw), uv2Dx, uv2Dy);
+            res.assign(s1.mul(s2.mul(0.7).add(0.3)));
+        });
+        return res;
+    })();
     const weathered = mix(tint.xyz, (vec3 as any)(dot(tint.xyz, vec3(0.4, 0.45, 0.15))).mul(vec3(1.1, 0.96, 0.66)), smoothstep(0.35, 0.65, blotch).mul(0.42).add(0.06)) as any;
     color = mix(color, weathered.mul(mix(vec3(1), straws, 0.9)), isHay);
-    const isTin = max(isSkin(skin, Skin.Tin), isSkin(skin, Skin.Sail)) as any;
+    const isTin = max(isTinOnly, isSkin(skin, Skin.Sail)) as any;
     return { color, detail, rust, isTin, isScanned, skin };
 }
 
@@ -229,8 +254,16 @@ export function makePropMaterial(kind: Stand, isBare = false) {
     const eye = normalize(positionWorld.sub(cameraPosition)) as any;
     if (isLeafy) {
         const isLeaf = step(Skin.Leaf - 0.5, seenTint.w) as any;
+        const atDx = dFdx(at).toVar() as any;
+        const atDy = dFdy(at).toVar() as any;
         const spray = readSprays(at) as any;
-        const bark = isBare ? vec3(0.8) : readBuildScan(at.div(1.3), float(Build.Bark)) as any;
+        const bark = isBare ? vec3(0.8) : Fn(() => {
+            const res = vec3(0.8).toVar() as any;
+            If(isLeaf.lessThan(0.5), () => {
+                res.assign(readBuildScanGrad(at.div(1.3), float(Build.Bark), atDx.div(1.3), atDy.div(1.3)));
+            });
+            return res;
+        })() as any;
         const away = length(positionWorld.sub(cameraPosition)) as any;
         const hue = mix(vec3(1.22, 0.95, 0.72), vec3(0.86, 1.02, 1.04), spray.g.mul(0.55).add(number.mul(0.45)));
         const leaf = seenTint.xyz.mul(spray.r.mul(2.6)).mul(hue);
@@ -306,7 +339,16 @@ export function makePropMaterial(kind: Stand, isBare = false) {
     const under = mix(seenTint.w, mix(float(Skin.Boards), float(Skin.Siding), step(Skin.TornSiding - 0.5, seenTint.w)), isEnd) as any;
     const painted = paintSkin(vec4(seenTint.xyz, under), at, local, number, varying(own.z));
     const snapped = varying(smoothstep(0, 0.12, particleClock.sub(broke.x).sub(min(pivot.w, 0.5).mul(own.w)))) as any;
-    painted.color = mix(painted.color, rawWood(at), isEnd.mul(snapped));
+    const atDx = dFdx(at).toVar() as any;
+    const atDy = dFdy(at).toVar() as any;
+    const rawWoodColor = Fn(() => {
+        const res = vec3(0).toVar() as any;
+        If(isEnd.mul(snapped).greaterThan(0.005), () => {
+            res.assign(vec3(0.38, 0.262, 0.15).mul(readBuildScanGrad(at.mul(vec2(2.2, 0.35)), float(Build.Planks), atDx.mul(2.2), atDy.mul(0.35))));
+        });
+        return res;
+    })();
+    painted.color = mix(painted.color, rawWoodColor, isEnd.mul(snapped));
     //  Dirt splashed up from the ground.
     const grime = mix(vec3(0.5, 0.44, 0.38), vec3(1), smoothstep(0, 1.4, local.y.add(painted.detail.z.sub(0.5).mul(0.5))));
     const bumped = bumpNormal(normalView, at, painted.detail.xy.mul(painted.isScanned).mul(0.8)) as any;
@@ -316,12 +358,17 @@ export function makePropMaterial(kind: Stand, isBare = false) {
     material.normalNode = bumped;
     material.roughnessNode = mix(float(0.93), float(0.5), painted.isTin.mul(painted.rust.oneMinus())).sub(isGlass.mul(0.6));
     //  Tin and glass hold the sky.
+    const reflectWeight = isGlass.add(painted.isTin.mul(painted.rust.oneMinus()).mul(0.55)).toVar() as any;
     const sheen = pow(clamp(float(1).add(dot(eye, normalize(normalWorld))), 0, 1), 3).mul(0.5).add(0.05) as any;
-    const mirrored = readReflectedSky(reflect(eye, normalize(normalWorld)), float(0.4)) as any;
+    const mirrored = Fn(() => {
+        const res = vec3(0).toVar() as any;
+        If(reflectWeight.greaterThan(0.005), () => {
+            res.assign((readReflectedSky(reflect(eye, normalize(normalWorld)), float(0.4)) as any).mul(sheen).mul(reflectWeight));
+        });
+        return res;
+    })();
     const flicker = sin(seconds.mul(11).add(number.mul(50))).mul(0.08).add(1);
     material.emissiveNode = mirrored
-        .mul(sheen)
-        .mul(isGlass.add(painted.isTin.mul(painted.rust.oneMinus()).mul(0.55)))
         .add(seenTint.xyz.mul(isLit).mul(1.7).mul(flicker))
         .add(painted.color.mul(isSkin(painted.skin, Skin.Cloth).mul(0.25).add(varying(smoothstep(0, 0.4, age)).mul(0.1))));
     return withAir(material, varying(smoothstep(0.3, 1.5, age).mul(flight.rest.oneMinus())));
