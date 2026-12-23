@@ -43,15 +43,16 @@ const openMatch = async () => {
     return { lobby, storm, phaseOf, skipTo };
 };
 
-it("asks for the free places as the storm begins, again when an ask ends, and for nobody in the last minute", async () => {
+it("asks for the free places before the storm begins, again when an ask ends, and for nobody in the last minute", async () => {
     const { storm, phaseOf, skipTo } = await openMatch();
     await storm.play(2);
     expect(phaseOf()).toBe(RoundPhase.Ready);
-    expect(platform.asks).toHaveLength(0);
+    //  Computer drivers hold no place: twelve less the two who came.
+    expect(platform.asks).toMatchObject([{ count: 10 }]);
     await storm.playUntil(() => phaseOf() === RoundPhase.Storm, { maxSeconds: 9 });
     await storm.play(2);
-    //  Computer drivers hold no place: twelve less the two who came.
-    expect(platform.asks).toEqual([{ count: 10, expiresInSeconds: stormSeconds - stopsAt }]);
+    expect(platform.asks).toHaveLength(1);
+    expect(platform.asks[0]!.expiresInSeconds).toBeGreaterThanOrEqual(stormSeconds - stopsAt);
 
     //  That ask ends, and one of the two has gone.
     await storm.pages[1]!.leave();

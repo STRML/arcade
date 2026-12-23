@@ -5,7 +5,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { game } from "../src/game";
 import { decideSearch, quickMatch, readSearch } from "../src/round/quick";
 import { rounds } from "../src/round/rounds";
-import { After, findRound, gatherSeconds, Line, overSeconds, readySeconds, QuickState, RoundPhase, RoundTrait, StandingTrait, stormSeconds } from "../src/round/roundRecord";
+import { After, findRound, gatherSeconds, Line, othersSeconds, overSeconds, readySeconds, QuickState, RoundPhase, RoundTrait, StandingTrait, stormSeconds } from "../src/round/roundRecord";
 
 const roundOf = (world: World) => findRound(world)!.get(RoundTrait)!;
 const carsOf = (world: World) => world.query(StandingTrait).map((car) => car.get(StandingTrait)!);
@@ -192,12 +192,12 @@ const openStorm = async () => {
     return storm;
 };
 
-it("starts nobody's storm before each page shows the road", async () => {
+it("counts for nobody while the second page of two is still a few seconds behind", async () => {
     const storm = await openStorm();
     const ada = await storm.joinPage({ name: "Ada", loaded: false });
     const bea = await storm.joinPage({ name: "Bea", loaded: false });
     ada.sendLoaded();
-    await storm.play(10);
+    await storm.play(othersSeconds - 1);
     //  No computer driver on the road, and no count.
     expect(roundOf(ada.world)).toMatchObject({ isQuick: true, line: Line.Waiting, phase: RoundPhase.Ready });
     expect(carsOf(storm.world)).toHaveLength(2);

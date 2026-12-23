@@ -310,6 +310,7 @@ export const cars = definePlugin(() => ({
             name: readPlayerName(player),
             //  The first two paints wait for people.
             paint: readFreePaint(step.world, isDriver ? 2 : 0),
+            isPerson: !isDriver,
         });
         takeWheel(step, player, car);
         const isStorm = findRound(step.world)?.get(RoundTrait)?.phase === RoundPhase.Storm;

@@ -10,8 +10,7 @@ import {
     readControlled,
     readEach,
     readGameSeconds,
-    readMatch,
-    readPagesLoaded,
+    readSecondsSince,
     setTrait,
     spawn,
     type AuthoritativeStep,
@@ -22,10 +21,10 @@ import { isUnattended } from "../car/cars";
 import { car, CarMode, slam } from "../car/drive";
 import { makeStormMoment, readStorm } from "../storm/path";
 import { quick } from "../room";
+import { decideStart, readGathered } from "./gather";
 import { readMaker, readSeat, rehearsal } from "./maker";
 import {
     findRound,
-    gatherSeconds,
     isQueued,
     Line,
     lineSeconds,
@@ -268,20 +267,21 @@ function runRound(step: AuthoritativeStep) {
     const hasPeople = look(step).some((car) => car.isPerson);
     if (record.line === Line.Waiting) {
         //  Nobody presses Start in a quick match: it waits for whoever the match
-        //  brings, and until each of their pages shows the road, then counts.
-        if (!hasPeople || !isRoomKind(step.world, quick)) return;
-        const since = record.searchedAt || now;
-        const match = readMatch(step);
-        const isHere = (!match || match.assembled !== null) && readPagesLoaded(step, { timeoutSeconds: gatherSeconds }).isComplete;
-        if (isHere || now - since > gatherSeconds)
+        //  began with, and until their pages show the road, then counts.
+        if (!isRoomKind(step.world, quick)) return;
+        const { isAssembled, isShown, isAllShown } = readGathered(step);
+        const searchedAt = hasPeople ? record.searchedAt || now : 0;
+        //  It stands though that person goes, or comes back with a page that loads: the others wait no longer for it.
+        const shownAt = hasPeople ? record.shownAt || (isShown ? now : 0) : 0;
+        if (hasPeople && decideStart({ since: readSecondsSince(step, searchedAt), sinceShown: shownAt > 0 ? readSecondsSince(step, shownAt) : 0, isAssembled, isAllShown }))
             setTrait(step, round, RoundTrait, { line: Line.Off, phaseAt: now, startedAt: now + readySeconds });
-        else if (!record.searchedAt) setTrait(step, round, RoundTrait, { searchedAt: now });
+        else if (searchedAt !== record.searchedAt || shownAt !== record.shownAt) setTrait(step, round, RoundTrait, { searchedAt, shownAt });
         return;
     }
     if (!hasPeople && !rehearsal["TAKE_WAIT"]) {
         beginRound(step, round, now, Line.Waiting);
         //  Whoever is still on the way is waited for as the first one was.
-        setTrait(step, round, RoundTrait, { searchedAt: 0 });
+        setTrait(step, round, RoundTrait, { searchedAt: 0, shownAt: 0 });
         return;
     }
     if (record.phase === RoundPhase.Ready) {

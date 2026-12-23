@@ -12,7 +12,7 @@ import {
 } from "@spawnite/engine/core";
 import { mostPlayers } from "../room";
 import { rehearsal } from "./maker";
-import { findRound, RoundPhase, RoundTrait, stormSeconds } from "./roundRecord";
+import { findRound, Line, RoundPhase, RoundTrait, stormSeconds } from "./roundRecord";
 
 /** With this many seconds left a storm takes nobody new. */
 export const stopsAt = 60;
@@ -28,7 +28,8 @@ export enum Fill {
 
 /** What a quick match does about its free places now. */
 export function decideFill({ isRunning, left, free, isAsked, isResting, isCancelled }: {
-    /** A match of the queue whose storm blows. */
+    /** A match of the queue, from the moment the platform waits for nobody else
+     *  of it until its storm is over, with somebody in it. */
     isRunning: boolean;
     /** Seconds until the storm is over. */
     left: number;
@@ -68,18 +69,20 @@ const restsUntil = new WeakMap<World, number>();
 /** The game second it may cancel again. */
 const cancelsFrom = new WeakMap<World, number>();
 
-/** Asks the queue for people while the storm runs, so whoever presses Quick
- *  play then drives in this one, in a computer driver's place. */
+/** Asks the queue for people from the wait on, so whoever presses Quick play
+ *  then drives in this storm, in a computer driver's place. */
 export function fillStorm(step: AuthoritativeStep, people: number) {
     const now = readGameSeconds(step);
     for (const { record } of readEvents(step, BackfillRequestedEvent))
         if (record.reason !== null) restsUntil.set(step.world, now + readRest(record.reason, record.retryAfterSeconds));
     const round = findRound(step.world)?.get(RoundTrait);
-    const left = Number(rehearsal["TAKE_STORM"] ?? stormSeconds) - (now - (round?.startedAt ?? now));
+    //  Before the count nobody knows when the storm begins.
+    const startsAt = !round || round.line === Line.Waiting ? now : round.startedAt;
+    const left = Number(rehearsal["TAKE_STORM"] ?? stormSeconds) - (now - startsAt);
     //  People alone hold a place: a computer driver gives way.
     const free = mostPlayers - people;
     const next = decideFill({
-        isRunning: round?.phase === RoundPhase.Storm && !!readMatch(step)?.assembled,
+        isRunning: !!round && round.phase !== RoundPhase.Over && people > 0 && !!readMatch(step)?.assembled,
         left,
         free,
         isAsked: readBackfill(step) !== null,

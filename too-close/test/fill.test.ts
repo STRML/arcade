@@ -12,7 +12,7 @@ import { makeStormMoment, readStorm } from "../src/storm/path";
 
 const running = { isRunning: true, left: 180, free: 11, isAsked: false, isResting: false, isCancelled: false };
 it.each<[string, Partial<typeof running>, Fill]>([
-    ["asks as the storm begins", {}, Fill.Ask],
+    ["asks while the match runs", {}, Fill.Ask],
     ["does not ask twice", { isAsked: true }, Fill.Wait],
     ["does not ask with every place taken", { free: 0 }, Fill.Wait],
     ["leaves an ask alone once every place is taken", { free: 0, isAsked: true }, Fill.Wait],
@@ -22,7 +22,7 @@ it.each<[string, Partial<typeof running>, Fill]>([
     ["takes its ask back in the last minute", { left: stopsAt, isAsked: true }, Fill.Cancel],
     ["takes it back though a refusal rests", { left: 5, isAsked: true, isResting: true }, Fill.Cancel],
     ["waits for the answer to its last cancel", { left: stopsAt, isAsked: true, isCancelled: true }, Fill.Wait],
-    ["asks for nobody before the storm or on the final board", { isRunning: false }, Fill.Wait],
+    ["asks for nobody before the match is whole or on the final board", { isRunning: false }, Fill.Wait],
     ["takes its ask back once the storm is over", { isRunning: false, isAsked: true }, Fill.Cancel],
 ])("%s", (_, given, next) => {
     expect(decideFill({ ...running, ...given })).toBe(next);

@@ -3,6 +3,7 @@ import {
     definePlugin,
     defineSystem,
     defineTrait,
+    destroy,
     kick,
     Phase,
     Reach,
@@ -21,8 +22,9 @@ import {
     createQuery,
     type AuthoritativeStep,
     type Entity,
+    type PlayerEntity,
 } from "@spawnite/engine/core";
-import { allCars, CarTrait } from "../car/car";
+import { allCars, CarTrait, resetCar } from "../car/car";
 import { driving } from "../car/inputs";
 import { mostPlayers } from "../room";
 import { paints } from "../views/car/paints";
@@ -30,6 +32,7 @@ import {
     findRound,
     Line,
     readPaid,
+    readSlot,
     RoundPhase,
     RoundTrait,
     StandingTrait,
@@ -79,10 +82,11 @@ export function pickYielder<T extends Yielder>(drivers: readonly T[], must: bool
     return must ? [...drivers].sort((a, b) => Number(a.isFirst) - Number(b.isFirst) || b.far - a.far)[0] : undefined;
 }
 
-/** The seats that count: a driver told to go is here until the step ends, and counts no more. */
-function countHere(step: AuthoritativeStep) {
-    return readPlayers(step.world).filter((player) => readTrait(player, PlayerTrait)?.role !== Role.Bot || readTrait(player, DriverTrait)).length;
-}
+/** A driver told to go is here until the step ends, and counts no more. */
+const isStaying = (player: PlayerEntity) => readTrait(player, PlayerTrait)?.role !== Role.Bot || !!readTrait(player, DriverTrait);
+
+/** The seats that count. */
+const countHere = (step: AuthoritativeStep) => readPlayers(step.world).filter(isStaying).length;
 
 type Driver = Yielder & { bot: Entity; name: string; paint: number };
 
@@ -102,23 +106,45 @@ function readDrivers(step: AuthoritativeStep, isStorm: boolean, leader: number) 
     return all;
 }
 
-/** Tells a driver to go: its car is off the land as the step ends. */
-function sendOff(step: AuthoritativeStep, driver: Driver | undefined) {
+/** Tells a driver to go: its car is off the land as the step ends. On the line it is off at once, before it can push
+ *  whoever takes its slot. */
+function sendOff(step: AuthoritativeStep, driver: Driver | undefined, isLined: boolean) {
     if (!driver) return;
+    if (isLined) for (const car of readControlled(step.world, driver.bot, CarTrait)) destroy(step, car);
     removeTrait(step, driver.bot, DriverTrait);
     kick(step, driver.bot, { message: "A driver took the seat." });
 }
 
 /** Makes room for everybody who joined over the most cars, in the step they joined in. The final board
  *  gives up its lowest driver and never its winner, who stays at worst as a thirteenth. */
-function makeRoom(step: AuthoritativeStep, phase: string, leader: number, winner: number) {
+function makeRoom(step: AuthoritativeStep, phase: string, leader: number, winner: number, isLined: boolean) {
     let isFull = false;
     for (let over = countHere(step) - mostPlayers; over > 0; over--) {
         const all = readDrivers(step, phase === RoundPhase.Storm, leader);
-        sendOff(step, phase === RoundPhase.Over ? all.filter(({ seat }) => seat !== winner).sort((a, b) => a.points - b.points)[0] : pickYielder(all, true));
+        sendOff(step, phase === RoundPhase.Over ? all.filter(({ seat }) => seat !== winner).sort((a, b) => a.points - b.points)[0] : pickYielder(all, true), isLined);
         isFull = true;
     }
     if (isFull) partPaints(step);
+    if (isLined) partSlots(step);
+}
+
+/** The road has twelve slots before the storm. Whoever came in this step while the cars that go still held them all
+ *  stands beyond, and takes the free one nearest the middle. */
+function partSlots(step: AuthoritativeStep) {
+    const now = readGameSeconds(step);
+    const standingOf = (player: PlayerEntity) => readControlled(step.world, player, StandingTrait)[0];
+    const staying = readPlayers(step.world).filter(isStaying);
+    const held = new Set(staying.map((player) => standingOf(player)?.get(StandingTrait)?.seat));
+    for (const player of staying) {
+        const car = standingOf(player);
+        if (readTrait(player, CameTrait)?.at !== now || !car || car.get(StandingTrait)!.seat < mostPlayers) continue;
+        let seat = 0;
+        while (held.has(seat)) seat++;
+        if (seat >= mostPlayers) return;
+        held.add(seat);
+        resetCar(step, car, readSlot(seat));
+        setTrait(step, car, StandingTrait, { seat });
+    }
 }
 
 /** A newcomer to a full field came in the paint of a driver. Where another driver went, that one's paint is
@@ -140,12 +166,10 @@ function partPaints(step: AuthoritativeStep) {
 }
 
 function fillSeats(step: AuthoritativeStep) {
-    const { line, hasDrivers, phase, leader, winner } = findRound(step.world)?.get(RoundTrait) ?? { line: Line.Waiting, hasDrivers: false, phase: RoundPhase.Ready, leader: -1, winner: -1 };
-    readEach(step.world, drivers, (_, bot) => {
-        const [car] = readControlled(step.world, bot, CarTrait);
-        if (car?.get(StandingTrait)?.isPerson) setTrait(step, car, StandingTrait, { isPerson: false });
-    });
-    makeRoom(step, phase, leader, winner);
+    const { line, hasDrivers, phase, phaseAt, leader, winner } = findRound(step.world)?.get(RoundTrait) ?? { line: Line.Waiting, hasDrivers: false, phase: RoundPhase.Ready, phaseAt: 0, leader: -1, winner: -1 };
+    //  The cars still stand on the line in the storm's first step too: whoever came in it came before the storm.
+    const isLined = phase === RoundPhase.Ready || (phase === RoundPhase.Storm && phaseAt === readGameSeconds(step));
+    makeRoom(step, phase, leader, winner, isLined);
     //  The final board keeps whom it lists.
     if (phase === RoundPhase.Over) return;
     const wanted = line === Line.Waiting || !hasDrivers ? 0 : carsInAll;
@@ -165,7 +189,7 @@ function fillSeats(step: AuthoritativeStep) {
     } else if (all.length > 0) {
         //  Only a storm has somebody to see a car go.
         const isKept = phase === RoundPhase.Storm && wanted > 0;
-        sendOff(step, pickYielder(all, !isKept || here - wanted > countNew(step)));
+        sendOff(step, pickYielder(all, !isKept || here - wanted > countNew(step)), isLined);
     }
 }
 

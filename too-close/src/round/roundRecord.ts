@@ -67,6 +67,10 @@ export enum After {
 export const readySeconds = 5;
 /** The longest a quick match waits for its players and their pages. */
 export const gatherSeconds = 25;
+/** Once one page shows the road, the longest it waits for the others. With the
+ *  count after it, about one in seven of those who come together is not there as
+ *  the storm begins: an estimate from 18 matches of version 8. */
+export const othersSeconds = 10;
 /** Between two rounds, the count in it. */
 export const lineSeconds = 10;
 export const stormSeconds = 180;
@@ -102,6 +106,8 @@ export const RoundTrait = defineTrait(
         /** The game second the group began its search, or a quick match's
          *  first player came. */
         searchedAt: 0,
+        /** The game second the first page showed a quick match's road, 0 while none does. */
+        shownAt: 0,
         /** The game second `quick` last changed. */
         quickAt: 0,
         /** The platform's list has held this search. */
