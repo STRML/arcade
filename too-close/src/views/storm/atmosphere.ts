@@ -484,7 +484,9 @@ const drawSky = (isBare: boolean) => Fn(() => {
         Loop({ start: 0, end: marchSteps as any, type: "int", condition: "<" }, () => {
             const p = ro.add(rd.mul(at)).toVar();
             const h = p.y;
-            const rApprox = length(vec2(p.x, p.z).sub(readAxis(h)));
+            const axis = readAxis(h).toVar();
+            const offLoop = vec2(p.x, p.z).sub(axis).toVar();
+            const rApprox = length(offLoop).toVar();
             const collarBound = exp(max(h, 0).div(-6.8)).mul(u.foot.z);
             const roughBound = mix(float(4.2), float(38), pow(clamp(h.div(cloudBase), 0, 1), 1.7));
             const highBound = smoothstep(46, cloudBase, h);
@@ -504,16 +506,32 @@ const drawSky = (isBare: boolean) => Fn(() => {
                 If(density.greaterThan(0.0015), () => {
                     //  Which side of the whole column this is: the sun's is warm and
                     //  open, the other falls into shade. That is its roundness.
-                    const arm = vec2(p.x, p.z).sub(readAxis(p.y)) as any;
-                    const round = dot(normalize(arm.add(1e-4)), normalize(vec2(sun.x, sun.z))).mul(0.5).add(0.5) as any;
+                    const round = dot(normalize(offLoop.add(1e-4)), normalize(vec2(sun.x, sun.z))).mul(0.5).add(0.5) as any;
                     //  How much of the low sun gets here, from one coarse look toward it.
-                    //  Bare, its round alone says so.
-                    const s1 = (isBare ? undefined : readFunnelShadow(p.add(sun.mul(11)))) as any;
-                    const shade = s1 ? exp(s1.x.mul(-3.4).sub(s1.y.mul(0.9))) : smoothstep(0.4, 0.95, round);
+                    //  Bare or deep behind opacity, its round alone says so.
+                    const shade = isBare
+                        ? smoothstep(0.4, 0.95, round)
+                        : (() => {
+                            const sVal = smoothstep(0.4, 0.95, round).toVar();
+                            If(clear.greaterThan(0.06), () => {
+                                const s1 = readFunnelShadow(p.add(sun.mul(11)));
+                                sVal.assign(exp(s1.x.mul(-3.4).sub(s1.y.mul(0.9))));
+                            });
+                            return sVal;
+                        })();
                     //  Which way the lump under this point faces: its sun side is
-                    //  lit, the crease behind it is not. Bare, its streaks stand for its lumps.
-                    const s2z = (isBare ? undefined : readFunnelDepthOnly(p.add(vec3(sun.x, 0.55, sun.z).mul(1.9)))) as any;
-                    const facing = s2z ? clamp(d.z.sub(s2z).mul(0.2).add(0.42), 0, 1) : d.w.mul(0.7).add(0.1);
+                    //  lit, the crease behind it is not. Bare, pure dust, or deep behind
+                    //  opacity, its streaks stand for its lumps.
+                    const facing = isBare
+                        ? d.w.mul(0.7).add(0.1)
+                        : (() => {
+                            const fVal = d.w.mul(0.7).add(0.1).toVar();
+                            If(clear.greaterThan(0.08).and(d.x.greaterThan(0.01)), () => {
+                                const s2z = readFunnelDepthOnly(p.add(vec3(sun.x, 0.55, sun.z).mul(1.9)));
+                                fVal.assign(clamp(d.z.sub(s2z).mul(0.2).add(0.42), 0, 1));
+                            });
+                            return fVal;
+                        })();
                     const up = clamp(p.y.div(cloudBase), 0, 1);
                     const dusty = clamp(
                         d.y.mul(0.8).add(exp(p.y.div(-7)).mul(0.95)),
@@ -575,14 +593,23 @@ const drawSky = (isBare: boolean) => Fn(() => {
         const at = t0.add(stepLength.mul(jitter)).toVar();
         const deckClear = float(1).toVar();
         const deck = vec3(0).toVar();
+        const deckAxis = readAxis(float(cloudBase)).toVar();
         Loop({ start: 0, end: deckSteps as any, type: "int", condition: "<" }, () => {
             const p = ro.add(rd.mul(at)).toVar();
-            const rDeck = length(vec2(p.x, p.z).sub(readAxis(float(cloudBase))));
+            const rDeck = length(vec2(p.x, p.z).sub(deckAxis));
             If(rDeck.lessThan(800), () => {
                 const d = readCeiling(p).toVar();
                 If(d.greaterThan(0.01), () => {
                     const toward = vec3(sun.x, -0.25, sun.z).mul(46);
-                    const open = isBare ? d.oneMinus().mul(0.22) : clamp(d.sub(readCeilingShadow(p.add(toward))).add(0.06), 0, 1);
+                    const open = isBare
+                        ? d.oneMinus().mul(0.22)
+                        : (() => {
+                            const oVal = d.oneMinus().mul(0.22).toVar();
+                            If(deckClear.greaterThan(0.08), () => {
+                                oVal.assign(clamp(d.sub(readCeilingShadow(p.add(toward))).add(0.06), 0, 1));
+                            });
+                            return oVal;
+                        })();
                     const above = clamp(p.y.sub(cloudBase - 40).div(150), 0, 1);
                     const cool = mix(vec3(0.075, 0.1, 0.11), vec3(0.006, 0.0105, 0.0135), smoothstep(0.05, 0.75, d));
                     const flat = normalize(vec2(rd.x, rd.z));

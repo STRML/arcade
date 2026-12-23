@@ -12,7 +12,7 @@ import { isInSight, lookFrom } from "./seen";
 import { readGroundNormal, readHeightNode, readRoadOff } from "./heightNodes";
 import { readScar } from "./scar";
 import { readFurrowWhere, readHeave } from "./soil";
-import { Ground, readGroundDetail, readGroundDetailGrad, readGroundScan, readGroundScanGrad } from "./scans";
+import { Ground, readGroundDetailGrad, readGroundScan, readGroundScanGrad } from "./scans";
 import { readTracks } from "./tracks";
 
 const hash = /*@__PURE__*/ Fn(([p]: [any]) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
@@ -292,11 +292,27 @@ export function createLand(isBare: boolean) {
         const field = smoothstep(-0.3, 0.45, near.x.add(grit.r.sub(0.5).mul(1.6)).add(readStray(fine.r))).toVar() as any;
 
         //  The scans, near and at a second size so no tile shows.
+        //  Strictly inside asphalt, field land/detail is fully overwritten by surface/tarDetail.
+        const notInteriorRoad = road.greaterThan(roadHalf - 0.6);
         const layer = field.greaterThan(0.5).select(byCrop(crop, [Ground.Turf, Ground.Straw, Ground.Soil, Ground.Soil, Ground.Straw, Ground.Straw]), float(Ground.Turf)) as any;
         const turned = vec2(p.x.mul(0.8).add(p.y.mul(0.6)), p.y.mul(0.8).sub(p.x.mul(0.6)));
-        const wideScan = readGroundScan(turned.div(11.3), layer).mul(0.6).add(0.4) as any;
-        const scan = isClose ? (readGroundScan(p.div(2.3), layer) as any).mul(wideScan) : wideScan;
-        const detail = (isClose ? readGroundDetail(p.div(2.3), layer) : vec4(0, 0, 0.5, 1)).toVar() as any;
+        const turnedDx = vec2(dpx.x.mul(0.8).add(dpx.y.mul(0.6)), dpx.y.mul(0.8).sub(dpx.x.mul(0.6))).toVar() as any;
+        const turnedDy = vec2(dpy.x.mul(0.8).add(dpy.y.mul(0.6)), dpy.y.mul(0.8).sub(dpy.x.mul(0.6))).toVar() as any;
+        const scan = Fn(() => {
+            const res = vec3(1).toVar() as any;
+            If(notInteriorRoad, () => {
+                const wideScan = readGroundScanGrad(turned.div(11.3), layer, turnedDx.div(11.3), turnedDy.div(11.3)).mul(0.6).add(0.4) as any;
+                res.assign(isClose ? (readGroundScanGrad(p.div(2.3), layer, dpx.div(2.3), dpy.div(2.3)) as any).mul(wideScan) : wideScan);
+            });
+            return res;
+        })() as any;
+        const detail = (!isClose ? vec3(0, 0, 0.5) : Fn(() => {
+            const res = vec3(0, 0, 0.5).toVar() as any;
+            If(notInteriorRoad, () => {
+                res.assign(readGroundDetailGrad(p.div(2.3), layer, dpx.div(2.3), dpy.div(2.3)));
+            });
+            return res;
+        })()).toVar() as any;
         const close = smoothstep(240, 25, far).toVar() as any;
         const grain = mix(vec3(1), scan, close.mul(0.6).add(0.4)) as any;
 
@@ -373,7 +389,13 @@ export function createLand(isBare: boolean) {
         grown = mix(grown, vec3(0.15, 0.115, 0.07), trail.mul(0.7));
         grown = grown.mul(mix(vec3(1.08, 1.03, 1), vec3(0.72, 0.82, 0.78), damp)).mul(combed.add(1)).mul(wheel.mul(0.55).oneMinus());
         //  The broken sheen of a standing crop from above.
-        const tops = fine.r.sub(texture3D(noise, vec3(p.x.add(sunFlat.x.mul(0.5)).div(7.3), 0.2, p.y.add(sunFlat.y.mul(0.5)).div(7.3))).r);
+        const tops = Fn(() => {
+            const res = float(0).toVar() as any;
+            If(notInteriorRoad, () => {
+                res.assign(fine.r.sub(texture3D(noise, vec3(p.x.add(sunFlat.x.mul(0.5)).div(7.3), 0.2, p.y.add(sunFlat.y.mul(0.5)).div(7.3)), 0).r));
+            });
+            return res;
+        })();
         const near01 = smoothstep(380, 50, far).mul(0.75).add(0.25);
         grown = grown.mul(tops.mul(near01).mul(1.5).mul(isPasture.mul(0.22).add(isWheat.mul(0.7)).add(0.12)).add(1));
         const wild = Fn(() => {
@@ -613,7 +635,8 @@ export function createLand(isBare: boolean) {
         const glow = smoothstep(-9, 0, fromRing).mul(smoothstep(0.4, 0, fromRing)).mul(0.08).add(smoothstep(2.6, 0, abs(fromRing)).mul(0.1));
         material.emissiveNode = mirrored.add((ringUniforms.color as any).mul(line.mul(1.05).add(glow)).mul(ringUniforms.strength));
         void along;
-        withAir(material);
+        if (level < 2) withPlainAir(material);
+        else withAir(material);
         return material;
     };
     const quadsByLevel: { mesh: Mesh; qx: number; qz: number; half: number }[][] = [];

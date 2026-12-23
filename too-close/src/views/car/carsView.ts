@@ -34,7 +34,7 @@ import {
 } from "three/tsl";
 import { CarMode, slam } from "../../car/drive";
 import { isOnRoad, readHeight } from "../../world/land";
-import { withAir, withPlainAir } from "../air";
+import { withPlainAir } from "../air";
 import { makeBoosts, readBoost, stepBoost } from "../effects/boost";
 import { gouges } from "../effects/gouge";
 import { grains } from "../effects/grind";
@@ -560,7 +560,7 @@ export function createCars(isBare: boolean) {
     const cut = readCut();
     const batches: Batch[] = [];
     const add = (geometry: InstancedBufferGeometry, material: NodeMaterial, isCasting: boolean, renderOrder = 0, each = 1, like?: Batch) => {
-        const batch = makeBatch(group, geometry, like || isBare ? material : withAir(material), cut, isCasting, renderOrder, each, like?.materials);
+        const batch = makeBatch(group, geometry, like || isBare ? material : withPlainAir(material), cut, isCasting, renderOrder, each, like?.materials);
         batches.push(batch);
         return batch;
     };
