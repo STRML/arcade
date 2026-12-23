@@ -235,32 +235,94 @@ const makeFunnel = (isBare: boolean) => Fn(([p]: [any]) => {
         .mul(smoothstep(2, 14, h))
         .mul(u.veil);
     //  The skirt: dust thrown out at the foot, thick low down, in curls.
-    const curl = texture3D(
-        noise,
-        vec3(angle.mul(4).sub(t.mul(0.8)).add(r.div(60)), h.div(38).sub(t.mul(0.22)), r.div(42).sub(t.mul(0.1))),
-        level,
-    );
-    const curl2 = isBare ? curl : texture3D(
-        noise,
-        vec3(angle.mul(9).sub(t.mul(1.7)).add(r.div(21)), h.div(15).sub(t.mul(0.6)), r.div(16).sub(t.mul(0.25))),
-        level,
-    );
-    const roll = curl.r.mul(0.58).add(curl2.r.mul(0.42)).toVar();
-    //  From far off it stands in a wide low bank of what it tears up. Beside
-    //  it that bank would hide the cars, so it thins as the eye comes near.
-    const far = smoothstep(45, 130, length(vec2(u.foot.x, u.foot.y).sub(vec2(u.eye.x, u.eye.z)))) as any;
-    const reach = float(27).add(far.mul(20)).add(roll.sub(0.5).mul(mix(float(26), float(46), far))).add(h.mul(0.3));
-    const dust = smoothstep(reach, reach.sub(17), r)
-        .mul(mix(float(1.25), float(2.4), far))
-        .mul(exp(h.div(mix(float(-4.6), float(-11), far)).mul(mix(float(1.8), float(0.7), roll))))
-        .mul(smoothstep(0.3, 0.56, roll))
-        .mul(smoothstep(46, 22, h))
-        .mul(u.foot.z);
+    const dust = float(0).toVar() as any;
+    If(h.lessThan(46), () => {
+        const curl = texture3D(
+            noise,
+            vec3(angle.mul(4).sub(t.mul(0.8)).add(r.div(60)), h.div(38).sub(t.mul(0.22)), r.div(42).sub(t.mul(0.1))),
+            level,
+        );
+        const curl2 = isBare ? curl : texture3D(
+            noise,
+            vec3(angle.mul(9).sub(t.mul(1.7)).add(r.div(21)), h.div(15).sub(t.mul(0.6)), r.div(16).sub(t.mul(0.25))),
+            level,
+        );
+        const roll = curl.r.mul(0.58).add(curl2.r.mul(0.42)).toVar();
+        //  From far off it stands in a wide low bank of what it tears up. Beside
+        //  it that bank would hide the cars, so it thins as the eye comes near.
+        const far = smoothstep(45, 130, length(vec2(u.foot.x, u.foot.y).sub(vec2(u.eye.x, u.eye.z)))) as any;
+        const reach = float(27).add(far.mul(20)).add(roll.sub(0.5).mul(mix(float(26), float(46), far))).add(h.mul(0.3));
+        dust.assign(
+            smoothstep(reach, reach.sub(17), r)
+                .mul(mix(float(1.25), float(2.4), far))
+                .mul(exp(h.div(mix(float(-4.6), float(-11), far)).mul(mix(float(1.8), float(0.7), roll))))
+                .mul(smoothstep(0.3, 0.56, roll))
+                .mul(smoothstep(46, 22, h))
+                .mul(u.foot.z),
+        );
+    });
     //  The streaks' own light and dark, which the eye reads the turn by.
     //  Up in the cloud they part into lumps, or they would ring it like a bowl.
     const wound = a.r.mul(0.42).add(b.r.mul(0.34)).add(c.r.mul(0.14)).add(e.r.mul(0.1)) as any;
     const streak = smoothstep(0.38, 0.62, mix(wound, lumps, smoothstep(40, 100, h).mul(0.7)));
     return vec4(cloud.add(veil).mul(melt) as any, dust, depth, streak);
+});
+
+/** Coarse sun-shadow density (x: cloud, y: dust) using 2 octaves + gated curl. */
+const makeFunnelShadow = () => Fn(([p]: [any]) => {
+    const noise = readStormNoise();
+    const h = p.y;
+    const level = clamp(length(p.sub(u.eye)).div(170), 0, 2);
+    const off = vec2(p.x, p.z).sub(readAxis(h)).toVar();
+    const r = length(off).toVar();
+    const angle = atan(off.y, off.x).div(tau);
+    const t = u.seconds;
+    const climb = h.div(110);
+    const a = texture3D(noise, vec3(angle.mul(2).add(climb.mul(2.9)).sub(t.mul(0.42)), climb.sub(t.mul(0.05)), r.div(95)), level);
+    const b = texture3D(noise, vec3(angle.mul(5).add(climb.mul(7.2)).sub(t.mul(1.35)), climb.mul(2.1).sub(t.mul(0.16)), r.div(48)), level);
+    const ragged = a.r.sub(0.5).mul(1.3).add(b.r.sub(0.5).mul(0.75));
+    const rough = mix(float(4.2), float(38), pow(clamp(h.div(cloudBase), 0, 1), 1.7));
+    const collar = exp(max(h, 0).div(-6.8)).mul(u.foot.z).toVar();
+    const depth = readRadius(h).sub(r).add(collar.mul(8.5)).add(ragged.mul(rough.add(collar.mul(13))));
+    const fray = clamp(h.sub(26).div(60), 0, 1).toVar();
+    const melt = smoothstep(128, 52, h.add(a.r.sub(0.5).mul(70))).toVar() as any;
+    const high = smoothstep(46, cloudBase, h).toVar() as any;
+    const inside = smoothstep(mix(float(-0.4), float(-3), fray).sub(high.mul(12)).sub(collar.mul(1.5)), mix(float(2.6), float(8), fray).add(high.mul(44)).add(collar.mul(13)), depth);
+    const cloud = mix(inside, inside.mul(inside), fray).mul(smoothstep(-3, 0.5, h));
+    const dust = float(0).toVar() as any;
+    If(h.lessThan(46), () => {
+        const curl = texture3D(noise, vec3(angle.mul(4).sub(t.mul(0.8)).add(r.div(60)), h.div(38).sub(t.mul(0.22)), r.div(42).sub(t.mul(0.1))), level).r;
+        const far = smoothstep(45, 130, length(vec2(u.foot.x, u.foot.y).sub(vec2(u.eye.x, u.eye.z)))) as any;
+        const reach = float(27).add(far.mul(20)).add(curl.sub(0.5).mul(mix(float(26), float(46), far))).add(h.mul(0.3));
+        dust.assign(
+            smoothstep(reach, reach.sub(17), r)
+                .mul(mix(float(1.25), float(2.4), far))
+                .mul(exp(h.div(mix(float(-4.6), float(-11), far)).mul(mix(float(1.8), float(0.7), curl))))
+                .mul(smoothstep(0.3, 0.56, curl))
+                .mul(smoothstep(46, 22, h))
+                .mul(u.foot.z),
+        );
+    });
+    return vec2(cloud.mul(melt) as any, dust);
+});
+
+/** Lightweight signed-depth query for lump normal shading (drops lumps/curl/dust). */
+const makeFunnelDepthOnly = () => Fn(([p]: [any]) => {
+    const noise = readStormNoise();
+    const h = p.y;
+    const level = clamp(length(p.sub(u.eye)).div(170), 0, 2);
+    const off = vec2(p.x, p.z).sub(readAxis(h)).toVar();
+    const r = length(off).toVar();
+    const angle = atan(off.y, off.x).div(tau);
+    const t = u.seconds;
+    const climb = h.div(110);
+    const a = texture3D(noise, vec3(angle.mul(2).add(climb.mul(2.9)).sub(t.mul(0.42)), climb.sub(t.mul(0.05)), r.div(95)), level);
+    const b = texture3D(noise, vec3(angle.mul(5).add(climb.mul(7.2)).sub(t.mul(1.35)), climb.mul(2.1).sub(t.mul(0.16)), r.div(48)), level);
+    const c = texture3D(noise, vec3(angle.mul(11).add(climb.mul(15.7)).sub(t.mul(2.6)), climb.mul(5).sub(t.mul(0.4)), r.div(24)), level);
+    const ragged = a.r.sub(0.5).mul(1.3).add(b.r.sub(0.5).mul(0.75)).add(c.r.sub(0.5).mul(0.5));
+    const rough = mix(float(4.2), float(38), pow(clamp(h.div(cloudBase), 0, 1), 1.7));
+    const collar = exp(max(h, 0).div(-6.8)).mul(u.foot.z);
+    return readRadius(h).sub(r).add(collar.mul(8.5)).add(ragged.mul(rough.add(collar.mul(13))));
 });
 
 /** Density of the ceiling at p. */
@@ -298,6 +360,26 @@ const makeCeiling = (isBare: boolean) => Fn(([p]: [any]) => {
     );
 });
 
+/** Coarse 2-octave ceiling shadow query. */
+const makeCeilingShadow = () => Fn(([p]: [any]) => {
+    const noise = readStormNoise();
+    const t = u.seconds;
+    const off = vec2(p.x, p.z).sub(readAxis(float(cloudBase))).toVar();
+    const r = length(off).toVar();
+    const twist = float(520).div(r.add(190)).add(t.mul(0.028));
+    const c = cos(twist);
+    const s = sin(twist);
+    const turned = vec2(off.x.mul(c).sub(off.y.mul(s)), off.x.mul(s).add(off.y.mul(c)));
+    const q = vec3(turned.x.div(560), p.y.div(330), turned.y.div(560));
+    const big = texture3D(noise, q);
+    const lump = texture3D(noise, q.mul(2.3).add(vec3(0.31, t.mul(0.003), 0.17)));
+    const wall = smoothstep(210, 60, r).mul(58);
+    const rim = r.add(big.r.sub(0.5).mul(330)).add(lump.r.sub(0.5).mul(150));
+    const lift = smoothstep(330, 560, rim).mul(260);
+    const base = float(cloudBase + 38).sub(wall).add(lift).sub(big.r.sub(0.42).mul(135)).sub(lump.r.sub(0.45).mul(74));
+    return clamp(p.y.sub(base).div(26).add(lump.r.sub(0.55).mul(1.15)).add(smoothstep(170, 70, r).mul(smoothstep(cloudBase - 62, cloudBase - 18, p.y)).mul(1.1)), 0, 1);
+});
+
 const marchSteps = uniform(60);
 const deckSteps = uniform(20);
 /** How finely the storm is walked through: it is most of a picture's cost. */
@@ -319,7 +401,22 @@ const soften = /*@__PURE__*/ Fn(() => {
 });
 
 const drawSky = (isBare: boolean) => Fn(() => {
-    const [readFunnel, readCeiling, readOpenSky] = [makeFunnel(isBare), makeCeiling(isBare), makeOpenSky(isBare)];
+    const [readFunnel, readFunnelShadow, readFunnelDepthOnly, readCeiling, readCeilingShadow, readOpenSky] = [
+        makeFunnel(isBare),
+        makeFunnelShadow(),
+        makeFunnelDepthOnly(),
+        makeCeiling(isBare),
+        makeCeilingShadow(),
+        makeOpenSky(isBare),
+    ];
+    //  Below the horizon open sky clouds are 0, so skip all 11 3D noise reads.
+    const readSkyAbove = (dir: any) => {
+        const res = skyBehind(dir).toVar();
+        If(dir.y.greaterThan(0.005), () => {
+            res.assign(readOpenSky(dir));
+        });
+        return res;
+    };
     const ndc = vec2(screenUV.x, screenUV.y.oneMinus()).mul(2).sub(1);
     const far = u.unproject.mul(vec4(ndc.x, ndc.y, 0.5, 1));
     const rd = normalize(far.xyz.div(far.w).sub(u.eye)).toVar();
@@ -377,59 +474,73 @@ const drawSky = (isBare: boolean) => Fn(() => {
         const at = enter.add(stepLength.mul(jitter)).toVar();
         Loop({ start: 0, end: marchSteps as any, type: "int", condition: "<" }, () => {
             const p = ro.add(rd.mul(at)).toVar();
-            const d = readFunnel(p).toVar();
-            const density = d.x.mul(1.1).add(d.y.mul(0.17)).toVar();
-            //  With few steps each must be longer, or a ray ends before the wall is shut.
-            const least = isBare ? max(float(1.2), at.mul(0.022)) : max(float(0.5), at.mul(0.011));
-            stride.assign(select(d.z.greaterThan(-0.5), least, clamp(d.z.negate().mul(0.5), least, stepLength)));
-            If(density.greaterThan(0.0015), () => {
-                //  Which side of the whole column this is: the sun's is warm and
-                //  open, the other falls into shade. That is its roundness.
-                const arm = vec2(p.x, p.z).sub(readAxis(p.y)) as any;
-                const round = dot(normalize(arm.add(1e-4)), normalize(vec2(sun.x, sun.z))).mul(0.5).add(0.5) as any;
-                //  How much of the low sun gets here, from one look toward it.
-                //  Bare, its round alone says so.
-                const s1 = (isBare ? undefined : readFunnel(p.add(sun.mul(11)))) as any;
-                const shade = s1 ? exp(s1.x.mul(-3.4).sub(s1.y.mul(0.9))) : smoothstep(0.4, 0.95, round);
-                //  Which way the lump under this point faces: its sun side is
-                //  lit, the crease behind it is not. Bare, its streaks stand for its lumps.
-                const s2 = (isBare ? undefined : readFunnel(p.add(vec3(sun.x, 0.55, sun.z).mul(1.9)))) as any;
-                const facing = s2 ? clamp(d.z.sub(s2.z).mul(0.2).add(0.42), 0, 1) : d.w.mul(0.7).add(0.1);
-                const up = clamp(p.y.div(cloudBase), 0, 1);
-                const dusty = clamp(
-                    d.y.mul(0.8).add(exp(p.y.div(-7)).mul(0.95)),
-                    0,
-                    1,
-                );
-                const body = mix(vec3(0.0135, 0.0195, 0.0235), vec3(0.034, 0.0215, 0.013), dusty);
-                //  The foot is heavy wet earth: the sun does not get far in.
-                const heavy = exp(max(p.y.sub(u.ground), 0).div(-7)).mul(0.62).oneMinus();
-                //  Deep between the streaks is dark, their backs catch sky.
-                const relief = smoothstep(-3, 16, d.z);
-                const soft = body
-                    .mul(mix(float(1.5), float(0.34), relief))
-                    .mul(mix(float(0.42), float(1.45), d.w))
-                    .mul(mix(float(0.22), float(2.1), facing))
-                    .mul(mix(float(1.25), float(0.7), up));
-                const gold = u.sunColor
-                    .mul(shade)
-                    .mul(float(0.04).add(pow(toSun, 5).mul(0.42)).add(fromSun.mul(0.036)))
-                    .mul(mix(float(0.3), float(1.3), d.w))
-                    .mul(mix(float(0.12), float(1.9), facing))
-                    .mul(mix(float(1), float(0.5), up))
-                    .mul(mix(float(0.25), mix(float(2.1), float(0.95), fromSun), pow(round, 3)))
-                    .mul(heavy);
-                //  Never quite black: the sky gets into every crease.
-                const lit = soft.mul(mix(float(1), float(0.42), fromSun)).add(vec3(0.0075, 0.0098, 0.0115)).add(gold.mul(mix(mix(vec3(0.72, 0.9, 1.35), vec3(0.5, 0.66, 0.92), fromSun), vec3(0.62, 0.42, 0.26), dusty))).toVar();
-                const fromFlash = vec2(p.x, p.z).sub(u.flash.xy);
-                lit.addAssign(vec3(0.62, 0.74, 1).mul(u.flash.z).mul(exp(dot(fromFlash, fromFlash).div(-42000))).mul(d.w.mul(0.34).add(0.03)).mul(up));
-                const take = float(1).sub(exp(density.mul(stride).negate()));
-                color.addAssign(lit.mul(take).mul(clear));
-                const weight = take.mul(clear);
-                face.addAssign(at.mul(weight));
-                faceWeight.addAssign(weight);
-                clear.mulAssign(float(1).sub(take));
-                funnelClear.mulAssign(float(1).sub(take));
+            const h = p.y;
+            const rApprox = length(vec2(p.x, p.z).sub(readAxis(h)));
+            const collarBound = exp(max(h, 0).div(-6.8)).mul(u.foot.z);
+            const roughBound = mix(float(4.2), float(38), pow(clamp(h.div(cloudBase), 0, 1), 1.7));
+            const highBound = smoothstep(46, cloudBase, h);
+            const maxR = max(
+                readRadius(h).add(collarBound.mul(22)).add(roughBound.mul(1.55)).add(mix(float(6), float(42), highBound)),
+                select(h.lessThan(46), float(72).add(h.mul(0.3)), float(0)),
+            );
+            const stride = stepLength.toVar();
+            If(rApprox.greaterThan(maxR), () => {
+                stride.assign(max(stepLength, rApprox.sub(maxR).mul(0.5)));
+            }).Else(() => {
+                const d = readFunnel(p).toVar();
+                const density = d.x.mul(1.1).add(d.y.mul(0.17)).toVar();
+                //  With few steps each must be longer, or a ray ends before the wall is shut.
+                const least = isBare ? max(float(1.2), at.mul(0.022)) : max(float(0.5), at.mul(0.011));
+                stride.assign(select(d.z.greaterThan(-0.5), least, clamp(d.z.negate().mul(0.5), least, stepLength)));
+                If(density.greaterThan(0.0015), () => {
+                    //  Which side of the whole column this is: the sun's is warm and
+                    //  open, the other falls into shade. That is its roundness.
+                    const arm = vec2(p.x, p.z).sub(readAxis(p.y)) as any;
+                    const round = dot(normalize(arm.add(1e-4)), normalize(vec2(sun.x, sun.z))).mul(0.5).add(0.5) as any;
+                    //  How much of the low sun gets here, from one coarse look toward it.
+                    //  Bare, its round alone says so.
+                    const s1 = (isBare ? undefined : readFunnelShadow(p.add(sun.mul(11)))) as any;
+                    const shade = s1 ? exp(s1.x.mul(-3.4).sub(s1.y.mul(0.9))) : smoothstep(0.4, 0.95, round);
+                    //  Which way the lump under this point faces: its sun side is
+                    //  lit, the crease behind it is not. Bare, its streaks stand for its lumps.
+                    const s2z = (isBare ? undefined : readFunnelDepthOnly(p.add(vec3(sun.x, 0.55, sun.z).mul(1.9)))) as any;
+                    const facing = s2z ? clamp(d.z.sub(s2z).mul(0.2).add(0.42), 0, 1) : d.w.mul(0.7).add(0.1);
+                    const up = clamp(p.y.div(cloudBase), 0, 1);
+                    const dusty = clamp(
+                        d.y.mul(0.8).add(exp(p.y.div(-7)).mul(0.95)),
+                        0,
+                        1,
+                    );
+                    const body = mix(vec3(0.0135, 0.0195, 0.0235), vec3(0.034, 0.0215, 0.013), dusty);
+                    //  The foot is heavy wet earth: the sun does not get far in.
+                    const heavy = exp(max(p.y.sub(u.ground), 0).div(-7)).mul(0.62).oneMinus();
+                    //  Deep between the streaks is dark, their backs catch sky.
+                    const relief = smoothstep(-3, 16, d.z);
+                    const soft = body
+                        .mul(mix(float(1.5), float(0.34), relief))
+                        .mul(mix(float(0.42), float(1.45), d.w))
+                        .mul(mix(float(0.22), float(2.1), facing))
+                        .mul(mix(float(1.25), float(0.7), up));
+                    const gold = u.sunColor
+                        .mul(shade)
+                        .mul(float(0.04).add(pow(toSun, 5).mul(0.42)).add(fromSun.mul(0.036)))
+                        .mul(mix(float(0.3), float(1.3), d.w))
+                        .mul(mix(float(0.12), float(1.9), facing))
+                        .mul(mix(float(1), float(0.5), up))
+                        .mul(mix(float(0.25), mix(float(2.1), float(0.95), fromSun), pow(round, 3)))
+                        .mul(heavy);
+                    //  Never quite black: the sky gets into every crease.
+                    const lit = soft.mul(mix(float(1), float(0.42), fromSun)).add(vec3(0.0075, 0.0098, 0.0115)).add(gold.mul(mix(mix(vec3(0.72, 0.9, 1.35), vec3(0.5, 0.66, 0.92), fromSun), vec3(0.62, 0.42, 0.26), dusty))).toVar();
+                    const fromFlash = vec2(p.x, p.z).sub(u.flash.xy);
+                    lit.addAssign(vec3(0.62, 0.74, 1).mul(u.flash.z).mul(exp(dot(fromFlash, fromFlash).div(-42000))).mul(d.w.mul(0.34).add(0.03)).mul(up));
+                    const take = float(1).sub(exp(density.mul(stride).negate()));
+                    color.addAssign(lit.mul(take).mul(clear));
+                    const weight = take.mul(clear);
+                    face.addAssign(at.mul(weight));
+                    faceWeight.addAssign(weight);
+                    clear.mulAssign(float(1).sub(take));
+                    funnelClear.mulAssign(float(1).sub(take));
+                });
             });
             at.addAssign(stride);
             If(clear.lessThan(0.015).or(at.greaterThan(leave)), () => {
@@ -457,31 +568,34 @@ const drawSky = (isBare: boolean) => Fn(() => {
         const deck = vec3(0).toVar();
         Loop({ start: 0, end: deckSteps as any, type: "int", condition: "<" }, () => {
             const p = ro.add(rd.mul(at)).toVar();
-            const d = readCeiling(p).toVar();
-            If(d.greaterThan(0.01), () => {
-                const toward = vec3(sun.x, -0.25, sun.z).mul(46);
-                const open = isBare ? d.oneMinus().mul(0.22) : clamp(d.sub(readCeiling(p.add(toward))).add(0.06), 0, 1);
-                const above = clamp(p.y.sub(cloudBase - 40).div(150), 0, 1);
-                const cool = mix(vec3(0.075, 0.1, 0.11), vec3(0.006, 0.0105, 0.0135), smoothstep(0.05, 0.75, d));
-                const flat = normalize(vec2(rd.x, rd.z));
-                const side = pow(dot(flat, normalize(vec2(sun.x, sun.z))).mul(0.5).add(0.5), 3);
-                const warm = u.sunColor
-                    .mul(open)
-                    .mul(mix(float(0.004), float(0.13), side))
-                    .mul(float(1).sub(above.mul(0.6)));
-                const away = vec2(p.x, p.z).sub(u.flash.xy);
-                const bolt = u.flash.z.mul(exp(dot(away, away).div(-42000))).mul(d);
-                //  The strip under the deck lights the bellies that hang lowest.
-                const hang = exp(p.y.sub(cloudBase - 70).div(-34));
-                const belly = mix(vec3(0.014, 0.03, 0.038), vec3(0.72, 0.29, 0.17), side.mul(side))
-                    .mul(hang)
-                    .mul(float(1).sub(smoothstep(0.2, 0.95, d).mul(0.75)));
-                //  Round the funnel it is as dark as the funnel.
-                const near = smoothstep(520, 110, length(vec2(p.x, p.z).sub(u.foot.xy).sub(u.lean))) as any;
-                const lit = mix(cool.add(warm).add(belly), vec3(0.017, 0.024, 0.029).mul(d.oneMinus().mul(1.6).add(0.45)).add(warm.mul(0.3)), near.mul(0.88)).add(vec3(0.62, 0.74, 1).mul(bolt));
-                const take = float(1).sub(exp(d.mul(stepLength).mul(-0.05)));
-                deck.addAssign(lit.mul(take).mul(deckClear));
-                deckClear.mulAssign(float(1).sub(take));
+            const rDeck = length(vec2(p.x, p.z).sub(readAxis(float(cloudBase))));
+            If(rDeck.lessThan(800), () => {
+                const d = readCeiling(p).toVar();
+                If(d.greaterThan(0.01), () => {
+                    const toward = vec3(sun.x, -0.25, sun.z).mul(46);
+                    const open = isBare ? d.oneMinus().mul(0.22) : clamp(d.sub(readCeilingShadow(p.add(toward))).add(0.06), 0, 1);
+                    const above = clamp(p.y.sub(cloudBase - 40).div(150), 0, 1);
+                    const cool = mix(vec3(0.075, 0.1, 0.11), vec3(0.006, 0.0105, 0.0135), smoothstep(0.05, 0.75, d));
+                    const flat = normalize(vec2(rd.x, rd.z));
+                    const side = pow(dot(flat, normalize(vec2(sun.x, sun.z))).mul(0.5).add(0.5), 3);
+                    const warm = u.sunColor
+                        .mul(open)
+                        .mul(mix(float(0.004), float(0.13), side))
+                        .mul(float(1).sub(above.mul(0.6)));
+                    const away = vec2(p.x, p.z).sub(u.flash.xy);
+                    const bolt = u.flash.z.mul(exp(dot(away, away).div(-42000))).mul(d);
+                    //  The strip under the deck lights the bellies that hang lowest.
+                    const hang = exp(p.y.sub(cloudBase - 70).div(-34));
+                    const belly = mix(vec3(0.014, 0.03, 0.038), vec3(0.72, 0.29, 0.17), side.mul(side))
+                        .mul(hang)
+                        .mul(float(1).sub(smoothstep(0.2, 0.95, d).mul(0.75)));
+                    //  Round the funnel it is as dark as the funnel.
+                    const near = smoothstep(520, 110, length(vec2(p.x, p.z).sub(u.foot.xy).sub(u.lean))) as any;
+                    const lit = mix(cool.add(warm).add(belly), vec3(0.017, 0.024, 0.029).mul(d.oneMinus().mul(1.6).add(0.45)).add(warm.mul(0.3)), near.mul(0.88)).add(vec3(0.62, 0.74, 1).mul(bolt));
+                    const take = float(1).sub(exp(d.mul(stepLength).mul(-0.05)));
+                    deck.addAssign(lit.mul(take).mul(deckClear));
+                    deckClear.mulAssign(float(1).sub(take));
+                });
             });
             If(deckClear.lessThan(0.02), () => {
                 Break();
@@ -491,13 +605,16 @@ const drawSky = (isBare: boolean) => Fn(() => {
         //  Far cloud melts into the strip.
         //  From high up it would begin on a line at the eye's own height.
         const fade = exp(t0.div(-2600)).mul(smoothstep(0.012, 0.085, rd.y));
-        const behind = readOpenSky(rd);
-        const through = mix(behind, deck.add(behind.mul(deckClear)), fade);
+        const through = deck.toVar();
+        If(deckClear.mul(fade).add(fade.oneMinus()).greaterThan(0.004), () => {
+            const behind = readSkyAbove(rd);
+            through.assign(mix(behind, deck.add(behind.mul(deckClear)), fade));
+        });
         color.addAssign(through.mul(clear));
         clear.assign(0);
     });
     If(clear.greaterThan(0.01), () => {
-        color.addAssign(readOpenSky(rd).mul(clear));
+        color.addAssign(readSkyAbove(rd).mul(clear));
     });
     const drawn = vec4(color, float(1).sub(funnelClear));
     //  One bad number would live in the history for good.
