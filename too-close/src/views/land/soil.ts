@@ -42,6 +42,6 @@ export const readFurrowWhere = /*@__PURE__*/ Fn(([p, torn]: [any, any]) => {
 export const readHeave = /*@__PURE__*/ Fn(([p]: [any]) => {
     const off = readRoadOff(p) as any;
     const fromFoot = length(p.sub(vec2(stormUniforms.foot.x, stormUniforms.foot.y)));
-    const torn = max(smoothstep(0.2, 0.7, readScar(p)), smoothstep(34, 22, fromFoot).mul(0.8)) as any;
-    return (readFurrow(p) as any).x.sub(0.45).mul(0.3).mul(torn).mul(smoothstep(roadHalf + 0.3, roadHalf + 1.8, min(off.x, off.y)));
+    const torn = max(smoothstep(0.2, 0.7, readScar(p)), smoothstep(34, 22, fromFoot).mul(0.8)).toVar() as any;
+    return (readFurrowWhere(p, torn) as any).x.sub(0.45).mul(0.3).mul(torn).mul(smoothstep(roadHalf + 0.3, roadHalf + 1.8, min(off.x, off.y)));
 });

@@ -26,7 +26,7 @@ export const readReflectedSky = /*@__PURE__*/ Fn(([ray, softness]: [any, any]) =
         clip.y.div(clip.w).mul(-0.5).add(0.5),
         clip.w,
     ).toVar();
-    const seen = (atmosphere.picture.sample(at.xy) as any).rgb;
+    const seen = (atmosphere.picture.sample(at.xy) as any).level(0).rgb;
     const share = smoothstep(0.5, 0.42, abs(at.x.sub(0.5)))
         .mul(smoothstep(0.5, 0.42, abs(at.y.sub(0.5))))
         .mul(at.z.greaterThan(0).select(1, 0));

@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshLambertNodeMaterial, MeshStandardNodeMaterial, Vector2, type PerspectiveCamera } from "three/webgpu";
-import { abs, cameraPosition, clamp, cos, dFdx, dFdy, dot, float, floor, Fn, fract, length, max, min, mix, normalize, positionLocal, positionWorld, pow, reflect, sin, smoothstep, step, texture3D, transformNormalToView, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { abs, cameraPosition, clamp, cos, dFdx, dFdy, dot, float, floor, Fn, fract, If, length, max, min, mix, normalize, positionLocal, positionWorld, pow, reflect, sin, smoothstep, step, texture3D, transformNormalToView, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
 import { roadHalf, roadSpacing } from "../../world/land";
 import { withAir, withPlainAir } from "../air";
 import { readReflectedSky } from "../sky";
@@ -7,6 +7,7 @@ import { stormUniforms } from "../storm/atmosphere";
 import { readStormNoise } from "../storm/noise";
 import { readStroke, ringUniforms } from "../storm/ring";
 import { readNear, readTint, readWay } from "./fieldMap";
+import { isInSight, lookFrom } from "./seen";
 import { readGroundNormal, readHeightNode, readRoadOff } from "./heightNodes";
 import { readScar } from "./scar";
 import { readFurrowWhere, readHeave } from "./soil";
@@ -248,12 +249,14 @@ export function createLand(isBare: boolean) {
         const away = positionWorld.sub(cameraPosition);
         const far = length(away).toVar() as any;
         const eye = away.div(far);
-        const slope = readGroundNormal(p) as any;
+        //  Smooth terrain signals vary slowly across metres: evaluate per vertex.
+        const slope = varying(readGroundNormal(flat) as any) as any;
+        const sunbreak = varying(readSunbreak(flat) as any) as any;
         const noise = readStormNoise();
+        const vast = varying(texture3D(noise, vec3(flat.x.div(230), 0.3, flat.y.div(230)), 0).xy) as any;
         const fine = texture3D(noise, vec3(p.x.div(7.3), 0.2, p.y.div(7.3))).toVar() as any;
         const grit = (isClose ? texture3D(noise, vec3(p.x.div(1.7), 0.6, p.y.div(1.7))) : vec4(0.5)).toVar() as any;
         const broad = texture3D(noise, vec3(p.x.div(27), 0.62, p.y.div(27))).r.toVar() as any;
-        const vast = texture3D(noise, vec3(p.x.div(230), 0.3, p.y.div(230))).toVar() as any;
         const sunFlat = normalize(vec2(stormUniforms.sun.x, stormUniforms.sun.z)) as any;
         const off = readRoadOff(p) as any;
         const road = min(off.x, off.y).toVar() as any;
@@ -327,19 +330,41 @@ export function createLand(isBare: boolean) {
         grown = mix(grown, vec3(0.4, 0.31, 0.165), swath.x.mul(mix(float(0.3), float(0.6), smoothstep(110, 30, far))));
         grown = grown.mul(swath.y.mul(mix(float(0.12), float(0.42), smoothstep(110, 30, far))).oneMinus());
         //  Wheat laid over by the wind, in swirls.
-        const laid = smoothstep(0.6, 0.72, texture3D(noise, vec3(p.x.div(64), 0.47, p.y.div(64))).a.mul(0.75).add(fine.a.mul(0.25))).mul(isWheat);
+        const laid = Fn(() => {
+            const res = float(0).toVar() as any;
+            If(isWheat.greaterThan(0.5), () => {
+                res.assign(smoothstep(0.6, 0.72, texture3D(noise, vec3(p.x.div(64), 0.47, p.y.div(64)), 0).a.mul(0.75).add(fine.a.mul(0.25))));
+            });
+            return res;
+        })();
         grown = mix(grown, grown.mul(vec3(1.2, 1.12, 1.05)), laid);
-        const grazed = smoothstep(0.36, 0.68, broad.mul(0.45).add(vast.g.mul(0.42)).add(fine.r.mul(0.13)));
+        const grazed = smoothstep(0.36, 0.68, broad.mul(0.45).add(vast.y.mul(0.42)).add(fine.r.mul(0.13)));
         grown = mix(grown, mix(vec3(0.062, 0.071, 0.027), vec3(0.138, 0.118, 0.052), grazed), isPasture.mul(0.8));
         //  Paths the cattle keep to.
-        const trail = smoothstep(0.012, 0.004, abs(texture3D(noise, vec3(p.x.div(120), 0.9, p.y.div(120))).r.sub(0.5).add(fine.r.sub(0.5).mul(0.012)))).mul(isPasture).mul(field).mul(smoothstep(900, 300, far));
+        const trail = Fn(() => {
+            const res = float(0).toVar() as any;
+            If(isPasture.greaterThan(0.5), () => {
+                res.assign(smoothstep(0.012, 0.004, abs(texture3D(noise, vec3(p.x.div(120), 0.9, p.y.div(120)), 0).r.sub(0.5).add(fine.r.sub(0.5).mul(0.012)))).mul(field).mul(smoothstep(900, 300, far)));
+            });
+            return res;
+        })();
         grown = mix(grown, vec3(0.15, 0.115, 0.07), trail.mul(0.7));
         grown = grown.mul(mix(vec3(1.08, 1.03, 1), vec3(0.72, 0.82, 0.78), damp)).mul(combed.add(1)).mul(wheel.mul(0.55).oneMinus());
         //  The broken sheen of a standing crop from above.
         const tops = fine.r.sub(texture3D(noise, vec3(p.x.add(sunFlat.x.mul(0.5)).div(7.3), 0.2, p.y.add(sunFlat.y.mul(0.5)).div(7.3))).r);
         const near01 = smoothstep(380, 50, far).mul(0.75).add(0.25);
         grown = grown.mul(tops.mul(near01).mul(1.5).mul(isPasture.mul(0.22).add(isWheat.mul(0.7)).add(0.12)).add(1));
-        const wild = (readWildTint(p, near.z) as any).mul(tops.mul(near01).mul(1.1).add(1));
+        const wild = Fn(() => {
+            const res = vec3(0).toVar() as any;
+            If(field.lessThan(0.995), () => {
+                const driftW = texture3D(noise, vec3(p.x.div(58), 0.22, p.y.div(58)), 0).r;
+                const raggedW = texture3D(noise, vec3(p.x.div(9), 0.81, p.y.div(9)), 0).r;
+                const goldW = smoothstep(0.3, 0.62, driftW.mul(0.6).add(raggedW.mul(0.4)));
+                const dryW = mix(vec3(0.074, 0.076, 0.032), vec3(0.2, 0.156, 0.075), goldW);
+                res.assign(mix(vec3(0.042, 0.058, 0.021), dryW, smoothstep(3, 15, near.z.add(raggedW.mul(5)))).mul(tops.mul(near01).mul(1.1).add(1)));
+            });
+            return res;
+        })();
         let land: any = mix(wild, grown, field).mul(grain);
         //  Nobody mows a border: from afar it is a dark weedy line.
         land = land.mul(mix(vec3(1), vec3(0.5, 0.53, 0.44), smoothstep(3.4, 0.6, abs(near.x.add(1.2).add(fine.r.sub(0.5).mul(3)))).mul(afar).mul(0.8)));
@@ -403,9 +428,22 @@ export function createLand(isBare: boolean) {
         const run = isRoadZ.select(p.y, p.x) as any;
         const signed = isRoadZ.select(p.x, p.y) as any;
         const crossing = smoothstep(roadHalf + 3, roadHalf + 2, max(off.x, off.y)) as any;
-        const crumble = smoothstep(0.42, 0.7, texture3D(noise, vec3(run.div(17), 0.71, side.div(40))).r);
+        const nearRoad = road.lessThan(roadHalf + 3.5);
+        const crumble = Fn(() => {
+            const res = float(0).toVar() as any;
+            If(nearRoad, () => {
+                res.assign(smoothstep(0.42, 0.7, texture3D(noise, vec3(run.div(17), 0.71, side.div(40)), 0).r));
+            });
+            return res;
+        })();
         //  Long shallow bites where trucks have run off it: short ones are teeth.
-        const bite = isClose ? smoothstep(0.45, 0.85, texture3D(noise, vec3(run.div(15), 0.19, signed.div(23))).r).mul(0.5) : float(0);
+        const bite = !isClose ? float(0) : Fn(() => {
+            const res = float(0).toVar() as any;
+            If(nearRoad, () => {
+                res.assign(smoothstep(0.45, 0.85, texture3D(noise, vec3(run.div(15), 0.19, signed.div(23)), 0).r).mul(0.5));
+            });
+            return res;
+        })();
         const pastEdge = road.sub(roadHalf).add(crumble.mul(0.55)).add(bite).add(grit.r.sub(0.5).mul(0.55)).add(fine.r.sub(0.5).mul(0.4)).toVar() as any;
         const paved = smoothstep(0.06, -0.03, pastEdge).toVar() as any;
         if (isClose) {
@@ -424,15 +462,27 @@ export function createLand(isBare: boolean) {
         const patch = step(0.8, hash(vec2(strip, floor(signed.div(roadSpacing / 2).add(0.25))))).mul(step(0.3, hash(vec2(strip, step(0, signed.sub(floor(signed.div(roadSpacing).add(0.5)).mul(roadSpacing)))))));
         const inStrip = fract(run.div(7.5));
         const seam = smoothstep(0.016, 0.006, min(inStrip, inStrip.oneMinus())).mul(patch);
-        const vein = texture3D(noise, vec3(p.x.div(13), 0.52, p.y.div(13))).a;
-        const seal = isClose ? smoothstep(0.013, 0.006, abs(vein.sub(0.5).add(grit.r.sub(0.5).mul(0.02)))).mul(smoothstep(0.42, 0.56, broad)).mul(smoothstep(90, 40, far)) : float(0);
+        const seal = !isClose ? float(0) : Fn(() => {
+            const res = float(0).toVar() as any;
+            If(nearRoad, () => {
+                const vein = texture3D(noise, vec3(p.x.div(13), 0.52, p.y.div(13)), 0).a;
+                res.assign(smoothstep(0.013, 0.006, abs(vein.sub(0.5).add(grit.r.sub(0.5).mul(0.02)))).mul(smoothstep(0.42, 0.56, broad)).mul(smoothstep(90, 40, far)));
+            });
+            return res;
+        })();
         const tar = mix(vec3(0.026, 0.028, 0.031), vec3(0.046, 0.047, 0.05), broad.mul(0.5).add(fine.r.mul(0.5)))
             .mul(tarScan)
             .mul(tyre.mul(0.2).oneMinus())
             .mul(mix(float(1), float(0.56), patch))
             .mul(max(seal, seam).mul(0.75).oneMinus());
         //  Crazed and gray toward its edge, the stone showing where it broke.
-        const crazed = isClose ? smoothstep(0.03, 0.012, abs(texture3D(noise, vec3(p.x.div(2.9), 0.34, p.y.div(2.9))).a.sub(0.5))).mul(smoothstep(-1.3, -0.25, pastEdge)).mul(smoothstep(45, 15, far)) as any : float(0) as any;
+        const crazed = !isClose ? float(0) : Fn(() => {
+            const res = float(0).toVar() as any;
+            If(nearRoad, () => {
+                res.assign(smoothstep(0.03, 0.012, abs(texture3D(noise, vec3(p.x.div(2.9), 0.34, p.y.div(2.9)), 0).a.sub(0.5))).mul(smoothstep(-1.3, -0.25, pastEdge)).mul(smoothstep(45, 15, far)));
+            });
+            return res;
+        })();
         const chipped = smoothstep(-0.2, -0.04, pastEdge) as any;
         const worn = smoothstep(0.2, 0.52, fine.g.mul(0.45).add(grit.r.mul(0.35)).add(tarDetail.z.mul(0.25)));
         const isLine = crossing.oneMinus();
@@ -443,10 +493,16 @@ export function createLand(isBare: boolean) {
         surface = mix(surface, vec3(0.4, 0.39, 0.36), edgeLine.mul(worn).mul(0.85));
         surface = mix(surface, vec3(0.075, 0.052, 0.033).mul(loose), max(scar.mul(0.75), smoothstep(roadHalf - 0.55, roadHalf, road.add(fine.r.sub(0.5).mul(0.9))).mul(0.55)));
         surface = mix(surface.mul(crazed.mul(0.72).oneMinus()), vec3(0.1, 0.094, 0.086).mul(loose), chipped.mul(0.6));
-        const color = (mix(land, surface, paved) as any).mul(readSunbreak(p)) as any;
+        const color = (mix(land, surface, paved) as any).mul(sunbreak) as any;
 
         //  Water: long pools in the wheel lines, broader ones across a lane.
-        const lie = texture3D(noise, vec3(signed.div(4.2), 0.37, run.div(46))).r.mul(0.84).add(broad.mul(0.08)).add(fine.r.mul(0.08)).add(tyre.mul(0.075)).sub(tarDetail.z.sub(0.5).mul(0.05));
+        const lie = Fn(() => {
+            const res = float(0).toVar() as any;
+            If(nearRoad, () => {
+                res.assign(texture3D(noise, vec3(signed.div(4.2), 0.37, run.div(46)), 0).r.mul(0.84).add(broad.mul(0.08)).add(fine.r.mul(0.08)).add(tyre.mul(0.075)).sub(tarDetail.z.sub(0.5).mul(0.05)));
+            });
+            return res;
+        })();
         const pool = smoothstep(0.655, 0.677, lie) as any;
         //  A finger deep at its rim, where the tar shows through it.
         const depth = mix(float(1), smoothstep(0.652, 0.745, lie).mul(0.62).add(0.38), paved) as any;
@@ -477,13 +533,19 @@ export function createLand(isBare: boolean) {
         //  smooth one would burn a hole in the road.
         const murk = max(max(mire, water), furrow).mul(paved.oneMinus()) as any;
         material.roughnessNode = mix(mix(float(0.97), float(0.3), shine), mix(float(0.48), float(0.74), murk), still);
-        //  Wind shivers the water a little.
-        const shiver = !isClose ? vec2(0) : vec2(texture3D(noise, vec3(p.x.div(2.1), stormUniforms.seconds.mul(0.21), p.y.div(2.1))).r.sub(0.5), texture3D(noise, vec3(p.y.div(1.7), stormUniforms.seconds.mul(0.24), p.x.div(1.7))).r.sub(0.5)).mul(smoothstep(80, 8, far).mul(0.03));
-        const wetNormal = normalize(vec3(slope.x.mul(0.3).add(shiver.x).add(bump.x.mul(0.12)), 1, slope.y.mul(0.3).add(shiver.y).sub(bump.y.mul(0.12))));
-        const glint = pow(clamp(float(1).add(dot(eye, wetNormal)), 0, 1), 4) as any;
-        const mirror = still.mul(depth).mul(glint.mul(0.9).add(0.09)).add(shine.sub(still).max(0).mul(glint.mul(0.55).add(0.012)));
-        //  Muddy water and a creek under its banks give back less of the sky.
-                const mirrored = (readSheen as any)(readReflectedSky(reflect(eye, wetNormal), float(0)).mul(mirror)).mul(mix(vec3(1), vec3(0.5, 0.43, 0.36), murk));
+        //  Wind shivers the water a little; only sample sky/water noise where wet or standing.
+        const mirrored = Fn(() => {
+            const res = vec3(0).toVar() as any;
+            If(shine.greaterThan(0.005).or(still.greaterThan(0.005)), () => {
+                const shiver = !isClose ? vec2(0) : vec2(texture3D(noise, vec3(p.x.div(2.1), stormUniforms.seconds.mul(0.21), p.y.div(2.1)), 0).r.sub(0.5), texture3D(noise, vec3(p.y.div(1.7), stormUniforms.seconds.mul(0.24), p.x.div(1.7)), 0).r.sub(0.5)).mul(smoothstep(80, 8, far).mul(0.03));
+                const wetNormal = normalize(vec3(slope.x.mul(0.3).add(shiver.x).add(bump.x.mul(0.12)), 1, slope.y.mul(0.3).add(shiver.y).sub(bump.y.mul(0.12))));
+                const glint = pow(clamp(float(1).add(dot(eye, wetNormal)), 0, 1), 4) as any;
+                const mirror = still.mul(depth).mul(glint.mul(0.9).add(0.09)).add(shine.sub(still).max(0).mul(glint.mul(0.55).add(0.012)));
+                //  Muddy water and a creek under its banks give back less of the sky.
+                res.assign((readSheen as any)(readReflectedSky(reflect(eye, wetNormal), float(0)).mul(mirror)).mul(mix(vec3(1), vec3(0.5, 0.43, 0.36), murk)));
+            });
+            return res;
+        })();
         //  The line the funnel takes a car over.
         const fromRing = fromFoot.sub(ringUniforms.radius);
         const line = smoothstep(1.1, 0.25, abs(fromRing)).mul(readStroke(p) as any);
@@ -493,14 +555,49 @@ export function createLand(isBare: boolean) {
         withAir(material);
         return material;
     };
+    const quads: { mesh: Mesh; qx: number; qz: number; half: number }[] = [];
     nested.forEach((sheet, level) => {
         const material = isBare ? paintBare(sheet, nested[level - 1]?.reach ?? 0, middles[level], middles[level - 1] ?? middles[0]) : paint(level, level === 0);
         materials.push(material as MeshStandardNodeMaterial);
+        if (level === 0 && !isBare) {
+            //  Split Sheet 0 into 2x2 frustum-culled quadrants to skip off-screen vertices.
+            const mid = Math.floor(sheet.lines.length / 2);
+            const halves = [sheet.lines.slice(0, mid + 1), sheet.lines.slice(mid)] as const;
+            const order = level + 10;
+            for (const [qi, xs] of halves.entries())
+                for (const [qj, zs] of halves.entries()) {
+                    const g = new BufferGeometry();
+                    const at: number[] = [];
+                    const idx: number[] = [];
+                    for (const z of zs) for (const x of xs) at.push(x, 0, z);
+                    const across = xs.length;
+                    for (let row = 0; row < zs.length - 1; row++)
+                        for (let col = 0; col < across - 1; col++) {
+                            const a = row * across + col;
+                            idx.push(a, a + across, a + 1, a + 1, a + across, a + across + 1);
+                        }
+                    g.setAttribute("position", new Float32BufferAttribute(at, 3));
+                    g.setIndex(idx);
+                    const qm = new Mesh(g, material);
+                    qm.receiveShadow = true;
+                    qm.frustumCulled = false;
+                    qm.renderOrder = order;
+                    group.add(qm);
+                    quads.push({
+                        mesh: qm,
+                        qx: (qi ? 1 : -1) * (sheet.reach * 0.5),
+                        qz: (qj ? 1 : -1) * (sheet.reach * 0.5),
+                        half: sheet.reach * 0.5 * 1.42 + 12,
+                    });
+                }
+            meshes.push(quads[0]!.mesh);
+            return;
+        }
         const mesh = new Mesh(makeGrid(sheet.lines), material);
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
-        //  Bare, the land comes after what stands on it, which hides much of it.
-        mesh.renderOrder = level + (isBare ? 50 : 0);
+        //  Draw land after cars, props, and grass so hardware Early-Z rejects occluded land fragments.
+        mesh.renderOrder = level + (isBare ? 50 : 10);
         group.add(mesh);
         meshes.push(mesh);
     });
@@ -510,24 +607,34 @@ export function createLand(isBare: boolean) {
         object: group,
         /** Whether the sheet round the camera shows its smallest things. */
         setFine(isFine: boolean) {
-            const [mesh] = meshes;
-            if (!mesh || !fine || isBare) return;
+            if (!fine || isBare) return;
             if (!isFine && !plain) materials.push((plain = paint(0, false)));
-            mesh.material = isFine ? fine : (plain ?? fine);
+            const target = isFine ? fine : (plain ?? fine);
+            for (const q of quads) q.mesh.material = target;
+            if (!quads.length && meshes[0]) meshes[0].material = target;
         },
         update(camera: PerspectiveCamera) {
+            lookFrom(camera);
             //  Each moves in steps of its own, so no corner of it swims.
             meshes.forEach((mesh, level) => {
                 const stride = nested[level]?.stride ?? 30;
                 const x = Math.round(camera.position.x / stride) * stride;
                 const z = Math.round(camera.position.z / stride) * stride;
                 middles[level]?.value.set(x, z);
+                if (level === 0 && quads.length) {
+                    for (const q of quads) {
+                        q.mesh.position.set(x, 0, z);
+                        q.mesh.visible = isInSight(x + q.qx, 0, z + q.qz, q.half);
+                    }
+                    return;
+                }
                 mesh.position.set(x, 0, z);
             });
         },
         dispose() {
             for (const material of materials) material.dispose();
-            for (const mesh of meshes) mesh.geometry.dispose();
+            for (const q of quads) q.mesh.geometry.dispose();
+            for (const mesh of meshes) if (!quads.length || mesh !== quads[0]?.mesh) mesh.geometry.dispose();
         },
     };
 }
