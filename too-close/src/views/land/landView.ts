@@ -1,5 +1,6 @@
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshLambertNodeMaterial, MeshStandardNodeMaterial, Vector2, type PerspectiveCamera } from "three/webgpu";
-import { abs, cameraPosition, clamp, cos, dFdx, dFdy, dot, float, floor, Fn, fract, length, max, min, mix, normalize, positionLocal, positionWorld, pow, reflect, sin, smoothstep, step, texture3D, transformNormalToView, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { abs, cameraPosition, clamp, cos, dFdx, dFdy, dot, float, floor, Fn, fract, If, length, max, min, mix, normalize, positionLocal, positionWorld, pow, reflect, sin, smoothstep, step, struct, texture3D, transformNormalToView, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { patternSpan } from "../../world/fields";
 import { roadHalf, roadSpacing } from "../../world/land";
 import { withAir, withPlainAir } from "../air";
 import { readReflectedSky } from "../sky";
@@ -7,6 +8,7 @@ import { stormUniforms } from "../storm/atmosphere";
 import { readStormNoise } from "../storm/noise";
 import { readStroke, ringUniforms } from "../storm/ring";
 import { readNear, readTint, readWay } from "./fieldMap";
+import { isInSight, lookFrom } from "./seen";
 import { readGroundNormal, readHeightNode, readRoadOff } from "./heightNodes";
 import { readScar } from "./scar";
 import { readFurrowWhere, readHeave } from "./soil";
@@ -23,8 +25,8 @@ export const byCrop = (crop: any, values: readonly number[]): any =>
  *  low. */
 export const readWildTint = /*@__PURE__*/ Fn(([p, creek]: [any, any]) => {
     const noise = readStormNoise();
-    const drift = texture3D(noise, vec3(p.x.div(58), 0.22, p.y.div(58))).r;
-    const ragged = texture3D(noise, vec3(p.x.div(9), 0.81, p.y.div(9))).r;
+    const drift = texture3D(noise, vec3(p.x.div(58), 0.22, p.y.div(58)), 0).r;
+    const ragged = texture3D(noise, vec3(p.x.div(9), 0.81, p.y.div(9)), 0).r;
     const gold = smoothstep(0.3, 0.62, drift.mul(0.6).add(ragged.mul(0.4)));
     const dry = mix(vec3(0.074, 0.076, 0.032), vec3(0.2, 0.156, 0.075), gold);
     return mix(vec3(0.042, 0.058, 0.021), dry, smoothstep(3, 15, creek.add(ragged.mul(5))));
@@ -46,7 +48,7 @@ const readSheen = /*@__PURE__*/ Fn(([light]: [any]) => {
 export const readSunbreak = /*@__PURE__*/ Fn(([p]: [any]) => {
     const noise = readStormNoise();
     const drift = stormUniforms.seconds.mul(0.0016);
-    const lit = texture3D(noise, vec3(p.x.div(760).add(drift), 0.44, p.y.div(520).sub(drift))).r;
+    const lit = texture3D(noise, vec3(p.x.div(760).add(drift), 0.44, p.y.div(520).sub(drift)), 0).r;
     return mix(vec3(0.76, 0.8, 0.86), vec3(1.42, 1.26, 1.02), smoothstep(0.36, 0.64, lit));
 });
 
@@ -70,13 +72,13 @@ function closing(inner: number, size: number, outer: number, count: number) {
     return lines;
 }
 
-function makeGrid(lines: readonly number[]) {
+function makeGrid(xs: readonly number[], zs: readonly number[] = xs) {
     const geometry = new BufferGeometry();
     const at: number[] = [];
     const index: number[] = [];
-    for (const z of lines) for (const x of lines) at.push(x, 0, z);
-    const across = lines.length;
-    for (let row = 0; row < across - 1; row++)
+    for (const z of zs) for (const x of xs) at.push(x, 0, z);
+    const across = xs.length;
+    for (let row = 0; row < zs.length - 1; row++)
         for (let column = 0; column < across - 1; column++) {
             const a = row * across + column;
             index.push(a, a + across, a + 1, a + 1, a + across, a + across + 1);
@@ -114,7 +116,14 @@ export function readRows(p: any, near: any, way: any) {
     const isTurned = near.x.lessThan(8.4).or(isRound);
     //  A rake, a plow and a combine are steered by eye: their rows wander, a
     //  planter's do not.
-    const drift = texture3D(readStormNoise(), vec3(p.x.div(34), 0.93, p.y.div(34))).r.sub(0.5).mul(byCrop(way.x, [0, 0, 0, 0.5, 2.4, 0.7]));
+    const driftScale = byCrop(way.x, [0, 0, 0, 0.5, 2.4, 0.7]).toVar();
+    const drift = Fn(() => {
+        const d = float(0).toVar();
+        If(driftScale.greaterThan(0.01), () => {
+            d.assign(texture3D(readStormNoise(), vec3(p.x.div(34), 0.93, p.y.div(34)), 0).r.sub(0.5).mul(driftScale));
+        });
+        return d;
+    })();
     return { across: (isTurned.select(near.x, straight) as any).add(drift), along, isAlongZ, isTurned, straight };
 }
 
@@ -231,7 +240,6 @@ export function createLand(isBare: boolean) {
     const nested = isBare ? bareSheets : sheets;
     const middles = sheets.map(() => uniform(new Vector2()));
     const materials: MeshStandardNodeMaterial[] = [];
-    const meshes: Mesh[] = [];
     /** One sheet's ground. `isClose` shows what is smaller than a hand. */
     const paint = (level: number, isClose: boolean) => {
         const sheet = sheets[level] ?? sheets[0];
@@ -245,24 +253,34 @@ export function createLand(isBare: boolean) {
         const heave = level === 0 ? (readHeave(flat) as any).add((readRaked(flat) as any).mul(isNearBy)) : float(0);
         material.positionNode = vec3(positionLocal.x, (readHeightNode(flat) as any).add(heave).sub(drop), positionLocal.z);
         const p = vec2(positionWorld.x, positionWorld.z);
+        const dpx = dFdx(p).toVar() as any;
+        const dpy = dFdy(p).toVar() as any;
         const away = positionWorld.sub(cameraPosition);
         const far = length(away).toVar() as any;
         const eye = away.div(far);
-        const slope = readGroundNormal(p) as any;
+        //  Smooth terrain signals vary slowly across metres: evaluate per vertex.
+        const slope = varying(readGroundNormal(flat) as any) as any;
+        const sunbreak = varying(readSunbreak(flat) as any) as any;
         const noise = readStormNoise();
+        const vast = varying(texture3D(noise, vec3(flat.x.div(230), 0.3, flat.y.div(230)), 0).xy) as any;
         const fine = texture3D(noise, vec3(p.x.div(7.3), 0.2, p.y.div(7.3))).toVar() as any;
         const grit = (isClose ? texture3D(noise, vec3(p.x.div(1.7), 0.6, p.y.div(1.7))) : vec4(0.5)).toVar() as any;
         const broad = texture3D(noise, vec3(p.x.div(27), 0.62, p.y.div(27))).r.toVar() as any;
-        const vast = texture3D(noise, vec3(p.x.div(230), 0.3, p.y.div(230))).toVar() as any;
         const sunFlat = normalize(vec2(stormUniforms.sun.x, stormUniforms.sun.z)) as any;
         const off = readRoadOff(p) as any;
         const road = min(off.x, off.y).toVar() as any;
 
         //  What stands here.
         const near = readNear(p).toVar();
-        const sunward = readNear(p.add(sunFlat.mul(3))).toVar();
         const tint = readTint(p).toVar();
         const way = readWay(p).toVar();
+        const sunward = Fn(() => {
+            const res = near.toVar() as any;
+            If(near.x.lessThan(8.4).or(way.w.greaterThan(30)).or(abs(near.x).lessThan(4.5)), () => {
+                res.assign(readNear(p.add(sunFlat.mul(3)), { lod: 0 }));
+            });
+            return res;
+        })();
         const crop = way.x;
         const isWheat = byCrop(crop, [0, 1, 0, 0, 0, 0]);
         const isRows = byCrop(crop, [0, 0, 1, 0, 0, 0]);
@@ -273,11 +291,29 @@ export function createLand(isBare: boolean) {
         const field = smoothstep(-0.3, 0.45, near.x.add(grit.r.sub(0.5).mul(1.6)).add(readStray(fine.r))).toVar() as any;
 
         //  The scans, near and at a second size so no tile shows.
+        //  Conservative inset (0.55 + 0.5 + 0.275 + 0.2 + 0.03 = 1.555m) guarantees paved === 1
+        //  even at maximally crumbled/bitten road edges so broken ground keeps its full detail.
+        const notInteriorRoad = road.greaterThan(roadHalf - 1.56);
         const layer = field.greaterThan(0.5).select(byCrop(crop, [Ground.Turf, Ground.Straw, Ground.Soil, Ground.Soil, Ground.Straw, Ground.Straw]), float(Ground.Turf)) as any;
         const turned = vec2(p.x.mul(0.8).add(p.y.mul(0.6)), p.y.mul(0.8).sub(p.x.mul(0.6)));
-        const wideScan = readGroundScan(turned.div(11.3), layer).mul(0.6).add(0.4) as any;
-        const scan = isClose ? (readGroundScan(p.div(2.3), layer) as any).mul(wideScan) : wideScan;
-        const detail = (isClose ? readGroundDetail(p.div(2.3), layer) : vec4(0, 0, 0.5, 1)).toVar() as any;
+        const turnedDx = vec2(dpx.x.mul(0.8).add(dpx.y.mul(0.6)), dpx.y.mul(0.8).sub(dpx.x.mul(0.6))).toVar() as any;
+        const turnedDy = vec2(dpy.x.mul(0.8).add(dpy.y.mul(0.6)), dpy.y.mul(0.8).sub(dpy.x.mul(0.6))).toVar() as any;
+        const RoadOffOut = struct({ scan: "vec3", detail: "vec3", tops: "float" });
+        const fieldSamples = (Fn(() => {
+            const s = vec3(1).toVar() as any;
+            const d = vec3(0, 0, 0.5).toVar() as any;
+            const t = float(0).toVar() as any;
+            If(notInteriorRoad, () => {
+                const wideScan = readGroundScan(turned.div(11.3), layer, turnedDx.div(11.3), turnedDy.div(11.3)).mul(0.6).add(0.4) as any;
+                s.assign(isClose ? (readGroundScan(p.div(2.3), layer, dpx.div(2.3), dpy.div(2.3)) as any).mul(wideScan) : wideScan);
+                if (isClose) d.assign(readGroundDetail(p.div(2.3), layer, dpx.div(2.3), dpy.div(2.3)));
+                t.assign(fine.r.sub(texture3D(noise, vec3(p.x.add(sunFlat.x.mul(0.5)).div(7.3), 0.2, p.y.add(sunFlat.y.mul(0.5)).div(7.3)), 0).r));
+            });
+            return RoadOffOut(s, d, t);
+        })() as any).toVar() as any;
+        const scan = fieldSamples.get("scan") as any;
+        const detail = fieldSamples.get("detail") as any;
+        const tops = fieldSamples.get("tops") as any;
         const close = smoothstep(240, 25, far).toVar() as any;
         const grain = mix(vec3(1), scan, close.mul(0.6).add(0.4)) as any;
 
@@ -315,7 +351,13 @@ export function createLand(isBare: boolean) {
         //  Plowed land dries in wide bands, and any crop far off shows how it
         //  was sown, so a field holds a grain past its rows.
         const afar = smoothstep(50, 150, far) as any;
-        const band = texture3D(noise, isAlongZ.select((vec3 as any)(p.x.div(19), 0.13, p.y.div(210)), (vec3 as any)(p.x.div(210), 0.13, p.y.div(19)))).r;
+        const band = Fn(() => {
+            const res = float(0.5).toVar() as any;
+            If(isPlowed.greaterThan(0.5).or(afar.greaterThan(0.005)), () => {
+                res.assign(texture3D(noise, isAlongZ.select((vec3 as any)(p.x.div(19), 0.13, p.y.div(210)), (vec3 as any)(p.x.div(210), 0.13, p.y.div(19))), 0).r);
+            });
+            return res;
+        })();
         grown = grown.mul(mix(float(1), mix(float(0.74), float(1.2), smoothstep(0.32, 0.68, band)), max(isPlowed, afar)));
         grown = mix(grown, vec3(0.37, 0.275, 0.11), isHay.mul(mix(float(0.22), ridge, shown)).mul(0.85));
         grown = grown.mul(mix(float(1), mix(float(0.62), float(1.12), smoothstep(0.2, 0.6, crest)), isStubble.mul(shown)));
@@ -327,46 +369,74 @@ export function createLand(isBare: boolean) {
         grown = mix(grown, vec3(0.4, 0.31, 0.165), swath.x.mul(mix(float(0.3), float(0.6), smoothstep(110, 30, far))));
         grown = grown.mul(swath.y.mul(mix(float(0.12), float(0.42), smoothstep(110, 30, far))).oneMinus());
         //  Wheat laid over by the wind, in swirls.
-        const laid = smoothstep(0.6, 0.72, texture3D(noise, vec3(p.x.div(64), 0.47, p.y.div(64))).a.mul(0.75).add(fine.a.mul(0.25))).mul(isWheat);
+        const laid = Fn(() => {
+            const res = float(0).toVar() as any;
+            If(isWheat.greaterThan(0.5), () => {
+                res.assign(smoothstep(0.6, 0.72, texture3D(noise, vec3(p.x.div(64), 0.47, p.y.div(64)), 0).a.mul(0.75).add(fine.a.mul(0.25))));
+            });
+            return res;
+        })();
         grown = mix(grown, grown.mul(vec3(1.2, 1.12, 1.05)), laid);
-        const grazed = smoothstep(0.36, 0.68, broad.mul(0.45).add(vast.g.mul(0.42)).add(fine.r.mul(0.13)));
+        const grazed = smoothstep(0.36, 0.68, broad.mul(0.45).add(vast.y.mul(0.42)).add(fine.r.mul(0.13)));
         grown = mix(grown, mix(vec3(0.062, 0.071, 0.027), vec3(0.138, 0.118, 0.052), grazed), isPasture.mul(0.8));
         //  Paths the cattle keep to.
-        const trail = smoothstep(0.012, 0.004, abs(texture3D(noise, vec3(p.x.div(120), 0.9, p.y.div(120))).r.sub(0.5).add(fine.r.sub(0.5).mul(0.012)))).mul(isPasture).mul(field).mul(smoothstep(900, 300, far));
+        const trail = Fn(() => {
+            const res = float(0).toVar() as any;
+            If(isPasture.greaterThan(0.5), () => {
+                res.assign(smoothstep(0.012, 0.004, abs(texture3D(noise, vec3(p.x.div(120), 0.9, p.y.div(120)), 0).r.sub(0.5).add(fine.r.sub(0.5).mul(0.012)))).mul(field).mul(smoothstep(900, 300, far)));
+            });
+            return res;
+        })();
         grown = mix(grown, vec3(0.15, 0.115, 0.07), trail.mul(0.7));
         grown = grown.mul(mix(vec3(1.08, 1.03, 1), vec3(0.72, 0.82, 0.78), damp)).mul(combed.add(1)).mul(wheel.mul(0.55).oneMinus());
         //  The broken sheen of a standing crop from above.
-        const tops = fine.r.sub(texture3D(noise, vec3(p.x.add(sunFlat.x.mul(0.5)).div(7.3), 0.2, p.y.add(sunFlat.y.mul(0.5)).div(7.3))).r);
         const near01 = smoothstep(380, 50, far).mul(0.75).add(0.25);
         grown = grown.mul(tops.mul(near01).mul(1.5).mul(isPasture.mul(0.22).add(isWheat.mul(0.7)).add(0.12)).add(1));
-        const wild = (readWildTint(p, near.z) as any).mul(tops.mul(near01).mul(1.1).add(1));
+        const BorderOut = struct({ wild: "vec3", sunTint: "vec4" });
+        const borderSamples = (Fn(() => {
+            const w = vec3(0).toVar() as any;
+            const st = vec4(0).toVar() as any;
+            If(field.lessThan(0.995), () => {
+                w.assign((readWildTint(p, near.z) as any).mul(tops.mul(near01).mul(1.1).add(1)));
+                st.assign(readTint(p.add(sunFlat.mul(3)), { dx: dpx.div(patternSpan), dy: dpy.div(patternSpan) }));
+            });
+            return BorderOut(w, st);
+        })() as any).toVar() as any;
+        const wild = borderSamples.get("wild") as any;
+        const sunTint = borderSamples.get("sunTint") as any;
         let land: any = mix(wild, grown, field).mul(grain);
         //  Nobody mows a border: from afar it is a dark weedy line.
         land = land.mul(mix(vec3(1), vec3(0.5, 0.53, 0.44), smoothstep(3.4, 0.6, abs(near.x.add(1.2).add(fine.r.sub(0.5).mul(3)))).mul(afar).mul(0.8)));
         //  A tall crop's edge throws its shade over the border, and shines where
         //  the sun meets it.
-        const shade = smoothstep(-0.4, 1.6, sunward.x).mul(field.oneMinus()).mul(smoothstep(0.2, 0.9, readTint(p.add(sunFlat.mul(3))).w));
+        const shade = smoothstep(-0.4, 1.6, sunward.x).mul(field.oneMinus()).mul(smoothstep(0.2, 0.9, sunTint.w));
         const brow = smoothstep(0.4, -0.6, sunward.x).mul(field).mul(smoothstep(0.2, 0.9, tint.w));
         land = land.mul(shade.mul(0.5).oneMinus()).mul(brow.mul(0.4).add(1));
 
         //  Lanes, farmyards and creek banks.
-        const loose = isClose ? readGroundScan(p.div(2.6), float(Ground.Gravel)) : vec3(1);
         const lane = near.y;
         const isLane = smoothstep(2.35, 1.75, lane.add(fine.r.sub(0.5).mul(0.9)));
         const rut = smoothstep(0.62, 0.3, abs(lane.sub(0.88)).add(grit.r.sub(0.5).mul(0.2)));
-        const dirt = mix(vec3(0.115, 0.078, 0.05), vec3(0.2, 0.15, 0.1), broad).mul(loose);
-        land = mix(land, mix(wild.mul(0.8), dirt, rut.mul(0.8).add(0.16)), isLane);
         const yard = smoothstep(-0.8, 1.6, near.w.add(fine.r.sub(0.5).mul(4)).add(grit.r.sub(0.5).mul(1.5)));
         const trodden = smoothstep(0.32, 0.55, fine.r.mul(0.5).add(broad.mul(0.5)));
-        land = mix(land, mix(wild.mul(0.75), dirt.mul(1.15), trodden.mul(0.75).add(0.25)), yard);
         const culvert = smoothstep(8.5, 11, road);
         const stream = near.z.add(broad.sub(0.5).mul(2.6)).add(fine.r.sub(0.5).mul(0.9));
         const bank = smoothstep(4.4, 2.3, stream).mul(culvert);
         const water = smoothstep(2.05, 1.85, stream).mul(culvert);
-        land = mix(land, vec3(0.05, 0.034, 0.023).mul(loose), bank.mul(0.85));
-
         //  Verge and shoulder: gravel at the tar, then what grows there.
         const shoulder = smoothstep(roadHalf + 1.9, roadHalf + 0.5, road.add(fine.r.sub(0.5).mul(1.5)).add(grit.g.sub(0.5).mul(1.1)));
+        const nearRoad = road.lessThan(roadHalf + 3.5);
+        const loose = !isClose ? vec3(1) : Fn(() => {
+            const res = vec3(1).toVar() as any;
+            If(isLane.greaterThan(0.005).or(yard.greaterThan(0.005)).or(bank.greaterThan(0.005)).or(nearRoad), () => {
+                res.assign(readGroundScan(p.div(2.6), float(Ground.Gravel), dpx.div(2.6), dpy.div(2.6)));
+            });
+            return res;
+        })();
+        const dirt = mix(vec3(0.115, 0.078, 0.05), vec3(0.2, 0.15, 0.1), broad).mul(loose);
+        land = mix(land, mix(wild.mul(0.8), dirt, rut.mul(0.8).add(0.16)), isLane);
+        land = mix(land, mix(wild.mul(0.75), dirt.mul(1.15), trodden.mul(0.75).add(0.25)), yard);
+        land = mix(land, vec3(0.05, 0.034, 0.023).mul(loose), bank.mul(0.85));
         const gravel = mix(vec3(0.085, 0.068, 0.05), vec3(0.15, 0.122, 0.09), broad).mul(loose);
         land = mix(land, gravel, shoulder.mul(0.94));
 
@@ -378,8 +448,23 @@ export function createLand(isBare: boolean) {
         const pressed = smoothstep(38, 21, fromFoot.add(broad.sub(0.5).mul(22)).add(fine.r.sub(0.5).mul(8)));
         const earth = readFurrowWhere(p, max(scar, pressed)).toVar() as any;
         const isHigh = earth.x as any;
-        const mud = mix(vec3(1), isClose ? readGroundScan(p.div(3.4), float(Ground.Mud)) : vec3(1), 0.42) as any;
-        const mudDetail = (isClose ? readGroundDetail(p.div(3.4), float(Ground.Mud)) : vec4(0, 0, 0.5, 1)).toVar() as any;
+        const hem = smoothstep(0.02, 0.3, scarred.add(fine.g.sub(0.5).mul(0.3)).add(grit.g.sub(0.5).mul(0.16))).mul(step(0.01, scarred)).mul(scar.oneMinus()) as any;
+        const tracks = readTracks(p) as any;
+        const mudMask = scar.greaterThan(0.005).or(pressed.greaterThan(0.005)).or(hem.greaterThan(0.005)).or(tracks.greaterThan(0.005));
+        const MudOut = struct({ mud: "vec3", detail: "vec3" });
+        const mudSamples = !isClose
+            ? undefined
+            : (Fn(() => {
+                const m = vec3(1).toVar() as any;
+                const md = vec3(0, 0, 0.5).toVar() as any;
+                If(mudMask, () => {
+                    m.assign(mix(vec3(1), readGroundScan(p.div(3.4), float(Ground.Mud), dpx.div(3.4), dpy.div(3.4)), 0.42));
+                    md.assign(readGroundDetail(p.div(3.4), float(Ground.Mud), dpx.div(3.4), dpy.div(3.4)));
+                });
+                return MudOut(m, md);
+            })() as any).toVar() as any;
+        const mud = mudSamples ? (mudSamples.get("mud") as any) : vec3(1);
+        const mudDetail = mudSamples ? (mudSamples.get("detail") as any) : vec3(0, 0, 0.5);
         //  Damp and dark in the low of it, dry crumb on the crests.
         const crumb = mix(vec3(0.082, 0.056, 0.038), vec3(0.108, 0.076, 0.052), broad) as any;
         const churned = mix(vec3(0.05, 0.034, 0.0235), crumb, smoothstep(0.12, 0.8, isHigh.add(mudDetail.z.sub(0.5).mul(0.16)))).mul(mud) as any;
@@ -388,12 +473,10 @@ export function createLand(isBare: boolean) {
         land = mix(land, churned, scar.mul(0.95));
         //  Before it is torn out it is trampled and spattered: a brown hem, in
         //  patches, with stalks showing.
-        const hem = smoothstep(0.02, 0.3, scarred.add(fine.g.sub(0.5).mul(0.3)).add(grit.g.sub(0.5).mul(0.16))).mul(step(0.01, scarred)).mul(scar.oneMinus()) as any;
         land = mix(land, mix(churned.mul(1.25), land.mul(vec3(0.6, 0.5, 0.4)), smoothstep(0.35, 0.62, grit.r)), hem.mul(0.8));
         const torn = max(scar, pressed.mul(0.85)).toVar() as any;
         //  The storm stands on it: the light is gone right under the foot.
         land = land.mul(mix(float(0.3), float(1), smoothstep(15, 33, fromFoot.add(grit.r.sub(0.5).mul(5)))));
-        const tracks = readTracks(p) as any;
         land = mix(land, mix(vec3(0.06, 0.041, 0.027), vec3(0.1, 0.07, 0.044), grit.r).mul(mud), tracks.mul(mix(float(0.4), float(0.78), smoothstep(150, 30, far))));
 
         //  The road: tar with its scan's own cracks, sealed and patched, its
@@ -403,9 +486,19 @@ export function createLand(isBare: boolean) {
         const run = isRoadZ.select(p.y, p.x) as any;
         const signed = isRoadZ.select(p.x, p.y) as any;
         const crossing = smoothstep(roadHalf + 3, roadHalf + 2, max(off.x, off.y)) as any;
-        const crumble = smoothstep(0.42, 0.7, texture3D(noise, vec3(run.div(17), 0.71, side.div(40))).r);
-        //  Long shallow bites where trucks have run off it: short ones are teeth.
-        const bite = isClose ? smoothstep(0.45, 0.85, texture3D(noise, vec3(run.div(15), 0.19, signed.div(23))).r).mul(0.5) : float(0);
+        const EdgeOut = struct({ crumble: "float", bite: "float" });
+        const edgeSamples = (Fn(() => {
+            const cr = float(0).toVar() as any;
+            const bt = float(0).toVar() as any;
+            If(nearRoad, () => {
+                cr.assign(smoothstep(0.42, 0.7, texture3D(noise, vec3(run.div(17), 0.71, side.div(40)), 0).r));
+                //  Long shallow bites where trucks have run off it: short ones are teeth.
+                if (isClose) bt.assign(smoothstep(0.45, 0.85, texture3D(noise, vec3(run.div(15), 0.19, signed.div(23)), 0).r).mul(0.5));
+            });
+            return EdgeOut(cr, bt);
+        })() as any).toVar() as any;
+        const crumble = edgeSamples.get("crumble") as any;
+        const bite = edgeSamples.get("bite") as any;
         const pastEdge = road.sub(roadHalf).add(crumble.mul(0.55)).add(bite).add(grit.r.sub(0.5).mul(0.55)).add(fine.r.sub(0.5).mul(0.4)).toVar() as any;
         const paved = smoothstep(0.06, -0.03, pastEdge).toVar() as any;
         if (isClose) {
@@ -416,23 +509,44 @@ export function createLand(isBare: boolean) {
             land = land.mul(underLip.mul(0.62).oneMinus());
             land = mix(land, vec3(0.034, 0.034, 0.036), pieces.mul(0.85));
         }
-        const tarUv = vec2(signed.div(3.9), run.div(3.9));
-        const tarScan = isClose ? readGroundScan(tarUv, float(Ground.Asphalt)) : vec3(1);
-        const tarDetail = (isClose ? readGroundDetail(tarUv, float(Ground.Asphalt)) : vec4(0, 0, 0.5, 1)).toVar() as any;
         const tyre = max(smoothstep(0.62, 0.1, abs(side.sub(1.55))), smoothstep(0.62, 0.1, abs(side.sub(3.55)))).mul(crossing.oneMinus()) as any;
+        const tarUv = vec2(signed.div(3.9), run.div(3.9));
+        const tarDx = dFdx(tarUv).toVar() as any;
+        const tarDy = dFdy(tarUv).toVar() as any;
+        const RoadOut = struct({ tarScan: "vec3", tarDetail: "vec3", seal: "float", crazed: "float", lie: "float" });
+        const roadSamples = (Fn(() => {
+            const ts = vec3(1).toVar() as any;
+            const td = vec3(0, 0, 0.5).toVar() as any;
+            const sl = float(0).toVar() as any;
+            const cz = float(0).toVar() as any;
+            const li = float(0).toVar() as any;
+            If(nearRoad, () => {
+                if (isClose) {
+                    ts.assign(readGroundScan(tarUv, float(Ground.Asphalt), tarDx, tarDy));
+                    td.assign(readGroundDetail(tarUv, float(Ground.Asphalt), tarDx, tarDy));
+                    const vein = texture3D(noise, vec3(p.x.div(13), 0.52, p.y.div(13)), 0).a;
+                    sl.assign(smoothstep(0.013, 0.006, abs(vein.sub(0.5).add(grit.r.sub(0.5).mul(0.02)))).mul(smoothstep(0.42, 0.56, broad)).mul(smoothstep(90, 40, far)));
+                    //  Crazed and gray toward its edge, the stone showing where it broke.
+                    cz.assign(smoothstep(0.03, 0.012, abs(texture3D(noise, vec3(p.x.div(2.9), 0.34, p.y.div(2.9)), 0).a.sub(0.5))).mul(smoothstep(-1.3, -0.25, pastEdge)).mul(smoothstep(45, 15, far)));
+                }
+                li.assign(texture3D(noise, vec3(signed.div(4.2), 0.37, run.div(46)), 0).r.mul(0.84).add(broad.mul(0.08)).add(fine.r.mul(0.08)).add(tyre.mul(0.075)).sub(td.z.sub(0.5).mul(0.05)));
+            });
+            return RoadOut(ts, td, sl, cz, li);
+        })() as any).toVar() as any;
+        const tarScan = roadSamples.get("tarScan") as any;
+        const tarDetail = roadSamples.get("tarDetail") as any;
+        const seal = roadSamples.get("seal") as any;
+        const crazed = roadSamples.get("crazed") as any;
+        const lie = roadSamples.get("lie") as any;
         const strip = floor(run.div(7.5));
         const patch = step(0.8, hash(vec2(strip, floor(signed.div(roadSpacing / 2).add(0.25))))).mul(step(0.3, hash(vec2(strip, step(0, signed.sub(floor(signed.div(roadSpacing).add(0.5)).mul(roadSpacing)))))));
         const inStrip = fract(run.div(7.5));
         const seam = smoothstep(0.016, 0.006, min(inStrip, inStrip.oneMinus())).mul(patch);
-        const vein = texture3D(noise, vec3(p.x.div(13), 0.52, p.y.div(13))).a;
-        const seal = isClose ? smoothstep(0.013, 0.006, abs(vein.sub(0.5).add(grit.r.sub(0.5).mul(0.02)))).mul(smoothstep(0.42, 0.56, broad)).mul(smoothstep(90, 40, far)) : float(0);
         const tar = mix(vec3(0.026, 0.028, 0.031), vec3(0.046, 0.047, 0.05), broad.mul(0.5).add(fine.r.mul(0.5)))
             .mul(tarScan)
             .mul(tyre.mul(0.2).oneMinus())
             .mul(mix(float(1), float(0.56), patch))
             .mul(max(seal, seam).mul(0.75).oneMinus());
-        //  Crazed and gray toward its edge, the stone showing where it broke.
-        const crazed = isClose ? smoothstep(0.03, 0.012, abs(texture3D(noise, vec3(p.x.div(2.9), 0.34, p.y.div(2.9))).a.sub(0.5))).mul(smoothstep(-1.3, -0.25, pastEdge)).mul(smoothstep(45, 15, far)) as any : float(0) as any;
         const chipped = smoothstep(-0.2, -0.04, pastEdge) as any;
         const worn = smoothstep(0.2, 0.52, fine.g.mul(0.45).add(grit.r.mul(0.35)).add(tarDetail.z.mul(0.25)));
         const isLine = crossing.oneMinus();
@@ -443,10 +557,9 @@ export function createLand(isBare: boolean) {
         surface = mix(surface, vec3(0.4, 0.39, 0.36), edgeLine.mul(worn).mul(0.85));
         surface = mix(surface, vec3(0.075, 0.052, 0.033).mul(loose), max(scar.mul(0.75), smoothstep(roadHalf - 0.55, roadHalf, road.add(fine.r.sub(0.5).mul(0.9))).mul(0.55)));
         surface = mix(surface.mul(crazed.mul(0.72).oneMinus()), vec3(0.1, 0.094, 0.086).mul(loose), chipped.mul(0.6));
-        const color = (mix(land, surface, paved) as any).mul(readSunbreak(p)) as any;
+        const color = (mix(land, surface, paved) as any).mul(sunbreak) as any;
 
         //  Water: long pools in the wheel lines, broader ones across a lane.
-        const lie = texture3D(noise, vec3(signed.div(4.2), 0.37, run.div(46))).r.mul(0.84).add(broad.mul(0.08)).add(fine.r.mul(0.08)).add(tyre.mul(0.075)).sub(tarDetail.z.sub(0.5).mul(0.05));
         const pool = smoothstep(0.655, 0.677, lie) as any;
         //  A finger deep at its rim, where the tar shows through it.
         const depth = mix(float(1), smoothstep(0.652, 0.745, lie).mul(0.62).add(0.38), paved) as any;
@@ -477,32 +590,63 @@ export function createLand(isBare: boolean) {
         //  smooth one would burn a hole in the road.
         const murk = max(max(mire, water), furrow).mul(paved.oneMinus()) as any;
         material.roughnessNode = mix(mix(float(0.97), float(0.3), shine), mix(float(0.48), float(0.74), murk), still);
-        //  Wind shivers the water a little.
-        const shiver = !isClose ? vec2(0) : vec2(texture3D(noise, vec3(p.x.div(2.1), stormUniforms.seconds.mul(0.21), p.y.div(2.1))).r.sub(0.5), texture3D(noise, vec3(p.y.div(1.7), stormUniforms.seconds.mul(0.24), p.x.div(1.7))).r.sub(0.5)).mul(smoothstep(80, 8, far).mul(0.03));
-        const wetNormal = normalize(vec3(slope.x.mul(0.3).add(shiver.x).add(bump.x.mul(0.12)), 1, slope.y.mul(0.3).add(shiver.y).sub(bump.y.mul(0.12))));
-        const glint = pow(clamp(float(1).add(dot(eye, wetNormal)), 0, 1), 4) as any;
-        const mirror = still.mul(depth).mul(glint.mul(0.9).add(0.09)).add(shine.sub(still).max(0).mul(glint.mul(0.55).add(0.012)));
-        //  Muddy water and a creek under its banks give back less of the sky.
-                const mirrored = (readSheen as any)(readReflectedSky(reflect(eye, wetNormal), float(0)).mul(mirror)).mul(mix(vec3(1), vec3(0.5, 0.43, 0.36), murk));
+        //  Wind shivers the water a little; only sample sky/water noise where wet or standing.
+        const mirrored = Fn(() => {
+            const res = vec3(0).toVar() as any;
+            If(shine.greaterThan(0.005).or(still.greaterThan(0.005)), () => {
+                const shiver = !isClose ? vec2(0) : vec2(texture3D(noise, vec3(p.x.div(2.1), stormUniforms.seconds.mul(0.21), p.y.div(2.1)), 0).r.sub(0.5), texture3D(noise, vec3(p.y.div(1.7), stormUniforms.seconds.mul(0.24), p.x.div(1.7)), 0).r.sub(0.5)).mul(smoothstep(80, 8, far).mul(0.03));
+                const wetNormal = normalize(vec3(slope.x.mul(0.3).add(shiver.x).add(bump.x.mul(0.12)), 1, slope.y.mul(0.3).add(shiver.y).sub(bump.y.mul(0.12))));
+                const glint = pow(clamp(float(1).add(dot(eye, wetNormal)), 0, 1), 4) as any;
+                const mirror = still.mul(depth).mul(glint.mul(0.9).add(0.09)).add(shine.sub(still).max(0).mul(glint.mul(0.55).add(0.012)));
+                //  Muddy water and a creek under its banks give back less of the sky.
+                res.assign((readSheen as any)(readReflectedSky(reflect(eye, wetNormal), float(0)).mul(mirror)).mul(mix(vec3(1), vec3(0.5, 0.43, 0.36), murk)));
+            });
+            return res;
+        })();
         //  The line the funnel takes a car over.
         const fromRing = fromFoot.sub(ringUniforms.radius);
         const line = smoothstep(1.1, 0.25, abs(fromRing)).mul(readStroke(p) as any);
         const glow = smoothstep(-9, 0, fromRing).mul(smoothstep(0.4, 0, fromRing)).mul(0.08).add(smoothstep(2.6, 0, abs(fromRing)).mul(0.1));
         material.emissiveNode = mirrored.add((ringUniforms.color as any).mul(line.mul(1.05).add(glow)).mul(ringUniforms.strength));
         void along;
-        withAir(material);
+        if (level < 2) withPlainAir(material);
+        else withAir(material);
         return material;
     };
+    const meshesByLevel: { mesh: Mesh; qx?: number; qz?: number; half?: number }[][] = [];
     nested.forEach((sheet, level) => {
         const material = isBare ? paintBare(sheet, nested[level - 1]?.reach ?? 0, middles[level], middles[level - 1] ?? middles[0]) : paint(level, level === 0);
         materials.push(material as MeshStandardNodeMaterial);
+        if (!isBare) {
+            //  Split desktop sheets into 2x2 frustum-culled quadrants to skip off-screen vertices.
+            const mid = Math.floor(sheet.lines.length / 2);
+            const halves = [sheet.lines.slice(0, mid + 1), sheet.lines.slice(mid)] as const;
+            const order = level + 10;
+            const levelQuads: { mesh: Mesh; qx?: number; qz?: number; half?: number }[] = [];
+            for (const [qi, xs] of halves.entries())
+                for (const [qj, zs] of halves.entries()) {
+                    const qm = new Mesh(makeGrid(xs, zs), material);
+                    qm.receiveShadow = true;
+                    qm.frustumCulled = false;
+                    //  Draw land after cars, props, and grass so hardware Early-Z rejects occluded land fragments.
+                    qm.renderOrder = order;
+                    group.add(qm);
+                    levelQuads.push({
+                        mesh: qm,
+                        qx: (qi ? 1 : -1) * (sheet.reach * 0.5),
+                        qz: (qj ? 1 : -1) * (sheet.reach * 0.5),
+                        half: sheet.reach * 0.5 * 1.42 + 12,
+                    });
+                }
+            meshesByLevel[level] = levelQuads;
+            return;
+        }
         const mesh = new Mesh(makeGrid(sheet.lines), material);
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
-        //  Bare, the land comes after what stands on it, which hides much of it.
-        mesh.renderOrder = level + (isBare ? 50 : 0);
+        mesh.renderOrder = level + 50;
         group.add(mesh);
-        meshes.push(mesh);
+        meshesByLevel[level] = [{ mesh }];
     });
     const fine = materials[0];
     let plain: MeshStandardNodeMaterial | undefined;
@@ -510,24 +654,28 @@ export function createLand(isBare: boolean) {
         object: group,
         /** Whether the sheet round the camera shows its smallest things. */
         setFine(isFine: boolean) {
-            const [mesh] = meshes;
-            if (!mesh || !fine || isBare) return;
+            if (!fine || isBare) return;
             if (!isFine && !plain) materials.push((plain = paint(0, false)));
-            mesh.material = isFine ? fine : (plain ?? fine);
+            const target = isFine ? fine : (plain ?? fine);
+            for (const entry of meshesByLevel[0] ?? []) entry.mesh.material = target;
         },
         update(camera: PerspectiveCamera) {
+            lookFrom(camera);
             //  Each moves in steps of its own, so no corner of it swims.
-            meshes.forEach((mesh, level) => {
+            meshesByLevel.forEach((entries, level) => {
                 const stride = nested[level]?.stride ?? 30;
                 const x = Math.round(camera.position.x / stride) * stride;
                 const z = Math.round(camera.position.z / stride) * stride;
                 middles[level]?.value.set(x, z);
-                mesh.position.set(x, 0, z);
+                for (const entry of entries) {
+                    entry.mesh.position.set(x, 0, z);
+                    if (entry.half !== undefined) entry.mesh.visible = isInSight(x + (entry.qx ?? 0), 0, z + (entry.qz ?? 0), entry.half);
+                }
             });
         },
         dispose() {
             for (const material of materials) material.dispose();
-            for (const mesh of meshes) mesh.geometry.dispose();
+            for (const entries of meshesByLevel) for (const entry of entries) entry.mesh.geometry.dispose();
         },
     };
 }

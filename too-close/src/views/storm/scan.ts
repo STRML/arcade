@@ -1,17 +1,14 @@
 import {
     AdditiveBlending,
-    BackSide,
     Color,
+    DoubleSide,
     Mesh,
     MeshBasicNodeMaterial,
-    SphereGeometry,
+    PlaneGeometry,
     Vector3,
 } from "three/webgpu";
 import {
     abs,
-    cameraFar,
-    cameraNear,
-    cameraViewMatrix,
     clamp,
     dot,
     exp,
@@ -21,7 +18,8 @@ import {
     max,
     min,
     normalize,
-    screenUV,
+    positionGeometry,
+    positionWorld,
     select,
     smoothstep,
     texture3D,
@@ -29,7 +27,6 @@ import {
     vec2,
     vec3,
     vec4,
-    viewZToPerspectiveDepth,
 } from "three/tsl";
 import { CarMode } from "../../car/drive";
 import { readPaceStep, RoundPhase } from "../../round/roundRecord";
@@ -54,6 +51,8 @@ export const scanUniforms = {
     normal: uniform(new Vector3(0, 1, 0)),
     /** Half the sheet's width, a metre out from the instrument. */
     spread: uniform(0.7),
+    /** Length along `along` from the instrument past the funnel face. */
+    span: uniform(60),
     color: uniform(new Color("#ffffff")),
     strength: uniform(0),
     /** How high the ring stands, in the world. */
@@ -109,24 +108,21 @@ export const readScanOn = /*@__PURE__*/ Fn(([p, relief, square]: [any, any, any]
 
 /** The sheet in the dusty air between the car and the funnel. */
 export function createScan() {
-    const material = new MeshBasicNodeMaterial({ side: BackSide, transparent: true, depthWrite: false, blending: AdditiveBlending });
+    const material = new MeshBasicNodeMaterial({ side: DoubleSide, transparent: true, depthWrite: false, blending: AdditiveBlending });
     material.fog = false;
-    const readWay = () => {
-        const ndc = vec2(screenUV.x, screenUV.y.oneMinus()).mul(2).sub(1);
-        const far = u.unproject.mul(vec4(ndc.x, ndc.y, 0.5, 1)) as any;
-        return normalize(far.xyz.div(far.w).sub(u.eye)) as any;
-    };
-    /** Metres along the ray to the sheet, or behind the eye. */
-    const readAway = (way: any) => {
-        const lean = dot(way, s.normal) as any;
-        const safe = select(abs(lean).lessThan(0.0005), float(0.0005), lean) as any;
-        return dot(s.from.sub(u.eye), s.normal).div(safe) as any;
-    };
+    //  A tight world-space fan quad instead of a full-screen sphere with depthNode:
+    //  only pixels covered by the light sheet are rasterized, with native Early-Z.
+    material.positionNode = Fn(() => {
+        const out = positionGeometry.y.add(0.5).mul(s.span) as any;
+        const side = positionGeometry.x.mul(2).mul(out).mul(s.spread) as any;
+        return s.from.add(s.along.mul(out)).add(s.across.mul(side));
+    })();
     material.colorNode = Fn(() => {
         const noise = readStormNoise();
-        const way = readWay().toVar();
-        const away = readAway(way).toVar();
-        const p = u.eye.add(way.mul(clamp(away, 0, 400))).toVar() as any;
+        const p = positionWorld.toVar() as any;
+        const offEye = p.sub(u.eye) as any;
+        const away = length(offEye).toVar() as any;
+        const way = offEye.div(max(away, 0.001)) as any;
         const off = p.sub(s.from) as any;
         const out = dot(off, s.along).toVar() as any;
         const side = dot(off, s.across).div(max(out, 0.05).mul(s.spread)).toVar() as any;
@@ -150,13 +146,7 @@ export function createScan() {
         const light = smoke.mul(0.1).add(ray.mul(0.085)).add(0.008).mul(deep).mul(near).mul(isIn).mul(s.strength);
         return vec4((s.color as any).mul(light), 1);
     })();
-    material.depthNode = Fn(() => {
-        const way = readWay();
-        const away = clamp(readAway(way), 0.5, 900) as any;
-        const seen = cameraViewMatrix.mul(vec4(u.eye.add(way.mul(away)), 1)) as any;
-        return clamp(viewZToPerspectiveDepth(seen.z, cameraNear, cameraFar), 0, 1);
-    })();
-    const mesh = new Mesh(new SphereGeometry(60, 16, 8), material);
+    const mesh = new Mesh(new PlaneGeometry(1, 1), material);
     mesh.renderOrder = 21;
     mesh.frustumCulled = false;
     return mesh;
@@ -202,6 +192,7 @@ export function stepScan() {
     s.normal.value.crossVectors(s.across.value, s.along.value).normalize();
     if (s.normal.value.y < 0) s.normal.value.negate();
     s.spread.value = Math.min(1.1, 17 / far);
+    s.span.value = far / Math.max(0.5, Math.cos(up)) + 18;
 }
 
 /** My own mark on the funnel: low and faint as the third, higher and stronger

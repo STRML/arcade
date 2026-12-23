@@ -9,18 +9,18 @@ import { readStormNoise } from "../storm/noise";
 //  over it for each pixel, since it stands near and moves.
 
 type Any = any;
-const wide = 1024;
+const wide = 512;
 const tau = Math.PI * 2;
 const u = stormUniforms;
 /** Seconds and pictures between two drawings of it, at the least: at full
  *  speed a tenth of a second moves the paint by under half a step in 255. */
-const rest = 0.095;
+const rest = 0.16;
 /** The same on the plainest level, whose picture is a quarter as wide: whole, it holds more dots than a phone's screen does. */
 const bareRest = 0.25;
 let isPlain = false;
 /** Dots across the picture as it is now drawn. */
 const across = uniform(wide);
-const every = 4;
+const every = 8;
 
 /** Half of its height is the sky, and most of that the low sky, where the
  *  flanks of a car look. */
@@ -64,7 +64,7 @@ const drawRound = /*@__PURE__*/ Fn(() => {
     return seen.mul(smoothstep(0.05, 0.75, dot(seen, vec3(0.3, 0.6, 0.1))).mul(1.15).add(0.4));
 });
 
-export const round = /*@__PURE__*/ rtt(drawRound(), wide, 256, {
+export const round = /*@__PURE__*/ rtt(drawRound(), wide, 128, {
     type: HalfFloatType,
     depthBuffer: false,
     generateMipmaps: true,
@@ -89,12 +89,15 @@ export function stepMirror(seconds: number) {
     round.textureNeedsUpdate = true;
 }
 
-/** What a polished thing sees along `ray`; `soft` 0 is a mirror, 1 a blur. */
-export const readMirror = (ray: Any, soft: Any) => {
+/** What a polished thing sees along `ray`; `soft` 0 is a mirror, 1 a blur.
+ *  Pass `isSoft = true` for blurry lookups inside non-uniform control flow (skips `fwidth`). */
+export const readMirror = (ray: Any, soft: Any, isSoft = false) => {
     const at = vec2(atan(ray.z, ray.x).div(tau).add(0.5), sign(ray.y).mul(sqrt(abs(ray.y).add(1e-6))).mul(0.5).add(0.5)) as Any;
-    //  From the ray itself: the picture's own place jumps where it closes.
-    const least = log2(length(fwidth(ray)).mul(across.div(tau)).max(0.5)) as Any;
-    const seen = round.sample(at).level(max(least, (soft as Any).mul(7))).rgb as Any;
+    const lod = isSoft
+        ? (soft as Any).mul(7)
+        //  From the ray itself: the picture's own place jumps where it closes.
+        : max(log2(length(fwidth(ray)).mul(across.div(tau)).max(0.5)), (soft as Any).mul(7));
+    const seen = round.sample(at).level(lod).rgb as Any;
     //  The funnel's dark column, on the side that faces it.
     const level = length(ray.xz).max(0.03) as Any;
     const toFoot = u.foot.xy.add(u.lean.mul(0.3)).sub(positionWorld.xz) as Any;

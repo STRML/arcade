@@ -15,7 +15,6 @@ import {
     Mesh,
     MeshBasicNodeMaterial,
     MeshStandardNodeMaterial,
-    PlaneGeometry,
     Quaternion,
     Shape,
     ShapeGeometry,
@@ -26,7 +25,7 @@ import { attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cl
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { Crop, makePlot, readPlot } from "../../world/fields";
 import { isOnRoad, readHeight } from "../../world/land";
-import { readAir, readPlainAir, withAir } from "../air";
+import { readPlainAir, withAir } from "../air";
 import { drawing } from "../level";
 import { plainNodes, plainShape } from "../plainly";
 import { loadGrime } from "../car/carModel";
@@ -118,7 +117,7 @@ export function setThick(much: number) {
 const puffRound = 0.46;
 /** `thin`: the share of what hangs in the air that is made. What falls is all made. */
 function makeCloud(order: number, thin: number) {
-    const plane = new PlaneGeometry(1, 1);
+    const plane = new CircleGeometry(0.5, 8);
     const geometry = new InstancedBufferGeometry();
     geometry.index = plane.index;
     geometry.setAttribute("position", plane.getAttribute("position"));
@@ -213,7 +212,7 @@ function makeCloud(order: number, thin: number) {
     const lit = clamp(facing.dot(stormUniforms.sun).mul(0.55).add(0.42).add(facing.y.mul(0.2)).add(relief.mul(1.05)), 0, 1) as Any;
     const light = mix(vec3(0.4, 0.42, 0.46), vec3(1.75, 1.32, 0.88), lit) as Any;
     const color = hue.rgb.mul(light).mul(mix(float(1), fine.r.mul(0.9).add(0.55), weight)) as Any;
-    material.colorNode = readAir(color, varying(placed));
+    material.colorNode = readPlainAir(color, placed);
     //  It thins out toward the ground it lies on, or the ground would cut it.
     const settled = smoothstep(0.02, 0.5, (varying(placed) as Any).y.sub(hue.w)) as Any;
     material.opacityNode = mix(soft.mul(settled), solid, weight).mul(fade).mul(readClearing(varying(placed.sub(cameraPosition))));
@@ -509,10 +508,10 @@ const cloud = makeCloud(25, 0.45);
 const trail = makeCloud(24, 0.5);
 const lumpSkin = plain(0.97);
 lumpSkin.colorNode = vec3(1).mul(smoothstep(-1, 1, (positionLocal as Any).y.add((positionLocal as Any).x.mul(0.4))).mul(0.6).add(0.55)) as Any;
-const wholeLump = makeLump(2);
+const wholeLump = makeLump(1);
 plainShape(wholeLump, makeLump(0));
-const lumps = makePieces(wholeLump, lumpSkin, 420, 0.5, 0.36, 0.25);
-const tufts = makePieces(makeTuft(), plain(0.9, DoubleSide), 200, 0.12, 0.12, 1.4);
+const lumps = makePieces(wholeLump, lumpSkin, 420, 0.5, 0.36, 0.25, false);
+const tufts = makePieces(makeTuft(), plain(0.9, DoubleSide), 200, 0.12, 0.12, 1.4, false);
 const shard = new BufferGeometry();
 shard.setAttribute("position", new Float32BufferAttribute([-0.5, -0.3, 0, 0.6, -0.2, 0, 0.05, 0.6, 0], 3));
 shard.setAttribute("normal", new Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));

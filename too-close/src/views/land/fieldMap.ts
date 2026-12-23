@@ -193,17 +193,28 @@ const nearSheet = sheet(near, true, false);
 const tintSheet = sheet(tints, false, false);
 const waySheet = sheet(ways, false, true);
 
+interface SampleOpts {
+    lod?: number;
+    dx?: any;
+    dy?: any;
+}
+const sampleSheet = (from: DataTexture, p: any, opts?: SampleOpts): any => {
+    const node = texture(from, p.div(patternSpan)) as any;
+    if (opts?.dx !== undefined && opts.dy !== undefined) return node.grad(opts.dx, opts.dy);
+    if (opts?.lod !== undefined) return node.level(opts.lod);
+    return node;
+};
 /** x metres inside a field's border, y to a lane, z to a creek, w inside a yard. */
-export const readNear = (p: any): any => texture(nearSheet, p.div(patternSpan));
+export const readNear = (p: any, opts?: SampleOpts): any => sampleSheet(nearSheet, p, opts);
 /** rgb what grows, w how high it stands in metres. */
-export const readTint = (p: any): any => {
-    const held = texture(tintSheet, p.div(patternSpan)) as any;
+export const readTint = (p: any, opts?: SampleOpts): any => {
+    const held = sampleSheet(tintSheet, p, opts) as any;
     return vec4(held.rgb.mul(held.rgb), held.a.mul(255 / 200));
 };
 /** x the crop, y 1 where rows run along z, z the field's own number, w its
  *  bend in metres, over 30 for a circle. */
-export const readWay = (p: any): any => {
-    const held = texture(waySheet, p.div(patternSpan)) as any;
+export const readWay = (p: any, opts?: SampleOpts): any => {
+    const held = sampleSheet(waySheet, p, opts) as any;
     return vec4(held.x.mul(255 / 40).add(0.1).floor(), held.y, held.z, held.w.mul(255 / 8));
 };
 /** Whether any of `crop` grows in the square of `half` metres round x, z. */

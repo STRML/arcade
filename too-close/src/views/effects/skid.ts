@@ -53,6 +53,7 @@ function makeMarks() {
     mesh.frustumCulled = false;
     //  Under the dark that lies beneath a car.
     mesh.renderOrder = 0;
+    shape.setDrawRange(0, 0);
     return mesh;
 }
 export const skids = makeMarks();
@@ -87,6 +88,8 @@ export const readSlide = (car: ShownCar) => {
 export function stepSkids() {
     if (seed !== shown.seed) {
         seed = shown.seed;
+        laid.value = 0;
+        next = 0;
         born.array.fill(-1e6);
         sendAll(born);
         ends.clear();
@@ -107,6 +110,7 @@ export function stepSkids() {
         }
     }
     skids.visible = laid.value > 0 || isWarming();
+    skids.geometry.setDrawRange(0, Math.min(most, isWarming() ? Math.max(1, laid.value) : laid.value) * 6);
     fresh.send();
 }
 
