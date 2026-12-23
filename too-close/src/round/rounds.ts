@@ -1,5 +1,6 @@
 import { hitLoses, pickPaid, score } from "./leader";
 import {
+    boolean,
     defineCommand,
     definePlugin,
     defineSystem,
@@ -30,9 +31,8 @@ import {
     readPace,
     readPaid,
     overSeconds,
-    quickReadySeconds,
-    readSlot,
     readySeconds,
+    readSlot,
     RoundPhase,
     RoundTrait,
     StandingTrait,
@@ -230,6 +230,19 @@ function standOnLine(step: AuthoritativeStep, round: Entity, now: number) {
     }
 }
 
+/** Computer drivers or none, as the lobby's maker says before the start. */
+function chooseDrivers(step: AuthoritativeStep, round: Entity) {
+    for (const command of readCommands(step, rounds.commands.drivers)) {
+        const { line, starter } = round.get(RoundTrait)!;
+        if (line !== Line.Waiting || isRoomKind(step.world, quick)) command.refuse("already-started");
+        else if (starter >= 0 && readSeat(step, command.player) !== starter) command.refuse("not-the-maker");
+        else {
+            setTrait(step, round, RoundTrait, { hasDrivers: command.payload.isOn });
+            command.accept();
+        }
+    }
+}
+
 function runRound(step: AuthoritativeStep) {
     const now = readGameSeconds(step);
     const round = findRound(step.world);
@@ -248,6 +261,7 @@ function runRound(step: AuthoritativeStep) {
         return;
     }
     standOnLine(step, round, now);
+    chooseDrivers(step, round);
     const record = round.get(RoundTrait);
     if (!record) return;
     const hasPeople = look(step).some((car) => car.isPerson);
@@ -259,7 +273,7 @@ function runRound(step: AuthoritativeStep) {
         const match = readMatch(step);
         const isHere = (!match || match.assembled !== null) && readPagesLoaded(step, { timeoutSeconds: gatherSeconds }).isComplete;
         if (isHere || now - since > gatherSeconds)
-            setTrait(step, round, RoundTrait, { line: Line.Off, phaseAt: now, startedAt: now + quickReadySeconds });
+            setTrait(step, round, RoundTrait, { line: Line.Off, phaseAt: now, startedAt: now + readySeconds });
         else if (!record.searchedAt) setTrait(step, round, RoundTrait, { searchedAt: now });
         return;
     }
@@ -331,8 +345,11 @@ function runRound(step: AuthoritativeStep) {
 /** The round: the storm's clock, who is closest, and whose slam landed. */
 export const rounds = definePlugin(() => ({
     name: "rounds",
-    commands: { start: defineCommand({}, { refusals: ["already-started", "not-the-maker", "searching"] }) },
+    commands: {
+        start: defineCommand({}, { refusals: ["already-started", "not-the-maker", "searching"] }),
+        drivers: defineCommand({ isOn: boolean() }, { refusals: ["already-started", "not-the-maker"] }),
+    },
     systems: [
-        defineSystem({ name: "run", phase: Phase.Rules, answers: ["start"], run: runRound }),
+        defineSystem({ name: "run", phase: Phase.Rules, answers: ["start", "drivers"], run: runRound }),
     ],
 }));

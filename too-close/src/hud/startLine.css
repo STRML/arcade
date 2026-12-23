@@ -250,6 +250,26 @@
     color: #14110c;
     background: #f3ead9;
 }
+/* On or off reads from its own word, which keeps its place. */
+.line .line-switch > span {
+    align-items: center;
+}
+.line .line-switch b {
+    width: 1.9em;
+    margin-left: 0.35em;
+    text-align: center;
+    line-height: 1.5;
+    color: #f3ead9;
+    background: rgb(120 116 106 / 75%);
+}
+.line .line-switch.is-on b {
+    color: #14110c;
+    background: #f3ead9;
+}
+.line .line-switch.is-on:hover b {
+    color: #f3ead9;
+    background: #14110c;
+}
 /* The final board's rows need the height. */
 .after .line-wait {
     line-height: calc(var(--unit) * 5.6);

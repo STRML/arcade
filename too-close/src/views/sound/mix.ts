@@ -87,6 +87,8 @@ export class Mix {
     readonly context: BaseAudioContext;
     readonly out: GainNode;
     readonly recording?: GainNode;
+    readonly engineLevel: number;
+    private readonly fullLevel: number;
     private readonly bed: GainNode;
     private readonly main: GainNode;
     private readonly loops: Loop[] = [];
@@ -94,22 +96,28 @@ export class Mix {
     private readonly voices = new Set<Voice>();
     private disposed = false;
     private sceneLevel = 1;
-    private readonly fullLevel: number;
 
     constructor(destination: AudioNode, recording: boolean) {
         const { context } = destination;
         this.context = context;
         this.bed = context.createGain();
         this.main = context.createGain();
-        // Chat plays in the app, outside the game master. Leave 8 dB for it
-        // after limiting and take another 3.5 dB off the engines and storm.
-        this.fullLevel = recording ? 1 : 0.398;
+        // The driver's engine sits ahead of the steady wind and road noise.
+        // Keep the film at its original levels.
+        this.fullLevel = recording ? 1 : 0.405;
+        this.engineLevel = recording ? 1 : 2.68;
         const sum = recording ? this.main : context.createGain();
         if (recording) this.bed.connect(sum);
         else {
             const background = context.createGain();
-            background.gain.value = 0.668;
-            this.bed.connect(background).connect(sum);
+            background.gain.value = 0.59;
+            // Leave space for speech above the rumble, even with chat off.
+            const presence = context.createBiquadFilter();
+            presence.type = "peaking";
+            presence.frequency.value = 2000;
+            presence.Q.value = 0.7;
+            presence.gain.value = -3.5;
+            this.bed.connect(presence).connect(background).connect(sum);
             this.main.connect(sum);
             // A live recorder taps the film mix without changing the driver's mix.
             if (import.meta.env?.DEV) {

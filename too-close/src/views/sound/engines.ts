@@ -210,7 +210,7 @@ export class Engines {
         }
         const running = clamp((frequency - 75) / 78);
         const high = clamp((frequency - 147) / 119);
-        const power = this.own.level * (0.39 + 0.0004 * frequency);
+        const power = this.mix.engineLevel * this.own.level * (0.39 + 0.0004 * frequency);
         // Match each take to the firing rate measured in the recording.
         this.idle.follow(power * Math.sqrt(1 - running), Math.min(2, frequency / 80));
         this.torque.follow(power * Math.sqrt(running) * (1 - (0.42 + 0.37 * load) * high), frequency / 160);

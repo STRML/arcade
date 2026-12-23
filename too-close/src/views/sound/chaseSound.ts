@@ -34,7 +34,7 @@ export class ChaseSound {
         this.weather = new Weather(this.mix);
         this.impacts = new Impacts(this.mix);
         this.road = new Road(this.mix);
-        this.receiver = new Receiver(this.mix);
+        this.receiver = new Receiver(this.mix, recording);
         this.mix.loadCues();
         this.stopHearing = hear((note) => this.play(note));
         if (import.meta.env?.DEV && this.mix.context instanceof AudioContext) {
@@ -95,10 +95,12 @@ export class ChaseSound {
         this.lean(threat, mine);
     }
 
-    private play({ kind, seat, by, isWall, isSeen, prop }: ChaseNote) {
+    private play({ kind, seat, by, isWall, isSeen, prop, tone }: ChaseNote) {
         const { mine } = shown;
         if (!mine) return;
-        if (kind === ChaseEvent.WindUp) {
+        if (kind === ChaseEvent.Called && tone) {
+            this.receiver.call(tone);
+        } else if (kind === ChaseEvent.WindUp) {
             const car = findCar(seat);
             if (!car || (car.isMine ? this.warning !== -1 : isAimedAt(car, mine))) return;
             this.lean(car, mine);

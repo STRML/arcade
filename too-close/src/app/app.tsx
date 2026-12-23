@@ -19,6 +19,7 @@ const short = Math.min(window.innerWidth, window.innerHeight);
 export const app = (
     <Game
         game={game}
+        defaultVolumes={isFilm ? undefined : { voiceVolume: 150 }}
         quality={{
             levels: {
                 [QualityLevel.Minimum]: { pixelRatio: most(readRatio(QualityLevel.Minimum, short)), multisampling: 0 },

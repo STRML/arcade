@@ -1,3 +1,4 @@
+import type { CallTone } from "../round/calls";
 import type { Prop } from "../world/props";
 
 //  What happens in the chase, told once each as it is drawn: the interface
@@ -21,6 +22,8 @@ export enum ChaseEvent {
     Changed = "changed",
     /** Something came apart. */
     Broke = "broke",
+    /** The round calls a second out: `tone` says which kind. */
+    Called = "called",
 }
 
 export interface ChaseNote {
@@ -30,6 +33,7 @@ export interface ChaseNote {
     /** A whole wall gave way, not a board or two. */
     isWall?: boolean;
     prop?: Prop;
+    tone?: CallTone;
     /** Whether the picture shows it happen. */
     isSeen?: boolean;
 }

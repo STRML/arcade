@@ -61,10 +61,8 @@ export enum After {
     Home = "home",
 }
 
-/** The count, 3, 2, 1. */
-export const readySeconds = 3;
-/** The same in a quick match, whose players have not seen each other yet. */
-export const quickReadySeconds = 5;
+/** The count, 5 to 1. */
+export const readySeconds = 5;
 /** The longest a quick match waits for its players and their pages. */
 export const gatherSeconds = 25;
 /** Between two rounds, the count in it. */
@@ -94,6 +92,8 @@ export const RoundTrait = defineTrait(
         line: Line.Off as string,
         /** The seat that alone may press Start, or -1 where anybody may. */
         starter: -1,
+        /** Computer drivers take the open cars. A private lobby may do without. */
+        hasDrivers: true,
         /** A room whose rounds start by themselves, with whoever came. */
         isQuick: false,
         quick: QuickState.None as string,

@@ -50,14 +50,22 @@
     position: relative;
     font-variant-numeric: tabular-nums;
 }
+/* The storm's mark, in whatever paint stands behind it. */
+.chase {
+    --funnel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='%23fff'%3E%3Cmask id='m'%3E%3Crect width='64' height='64' fill='%23fff'/%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round'%3E%3Cpath stroke-width='3' d='M9 17 Q30 27 60 15'/%3E%3Cpath stroke-width='2.8' d='M16 30 Q32 38 53 27'/%3E%3Cpath stroke-width='2.4' d='M23 42 Q32 47 44 39'/%3E%3C/g%3E%3C/mask%3E%3Cpath mask='url(%23m)' d='M2 9 Q2 3 32 3 Q62 3 62 9 Q60 21 51 30 Q43 38 39 46 Q36 53 26 62 Q24 63 24 60 Q27 53 24 45 Q21 35 12 26 Q3 17 2 9Z'/%3E%3C/svg%3E");
+}
+.chase-row-rate,
+.chase-line-funnel,
+.chase-find-funnel {
+    mask: var(--funnel) center / contain no-repeat;
+}
 .chase-row-rate {
     position: relative;
     display: none;
-    width: calc(var(--unit) * 1.05);
-    height: calc(var(--unit) * 1.15);
-    margin-right: calc(var(--unit) * 0.6);
+    width: calc(var(--unit) * 1.5);
+    height: calc(var(--unit) * 1.5);
+    margin-right: calc(var(--unit) * 0.5);
     background: #f3ead9;
-    clip-path: polygon(0 0, 100% 0, 66% 48%, 60% 100%, 42% 100%, 36% 48%);
 }
 .chase-row.is-lead .chase-row-rate {
     display: block;
@@ -107,10 +115,73 @@
 }
 .chase-clock {
     position: absolute;
-    right: calc(var(--unit) * 2);
-    top: calc(var(--unit) * 1.7);
-    font-size: calc(var(--unit) * 2.7);
+    left: 50%;
+    top: calc(var(--unit) * 1.5);
+    transform: translateX(-50%);
+    font-size: calc(var(--unit) * 4);
+    font-weight: 800;
     font-variant-numeric: tabular-nums;
+}
+/* What the round calls out: the count to the storm, its start, the time left. */
+.chase-call {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 40%;
+    text-align: center;
+    font-size: calc(var(--unit) * 22);
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    transform: translateY(-50%);
+    -webkit-text-stroke: calc(var(--unit) * 0.7) rgb(10 12 12 / 80%);
+    paint-order: stroke fill;
+    opacity: 0;
+}
+.chase-call.is-in {
+    opacity: 1;
+}
+.chase-call.is-in.is-new {
+    animation: chase-call 0.22s cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+.chase-call[data-tone="go"] {
+    font-size: calc(var(--unit) * 26);
+    color: #ffc46b;
+}
+.chase-call.is-in.is-new[data-tone="go"] {
+    animation: chase-go 0.9s cubic-bezier(0.1, 0.8, 0.3, 1) both;
+}
+.chase-call[data-tone="left"] {
+    top: 27%;
+    font-size: calc(var(--unit) * 7);
+    color: #ffc46b;
+}
+/* In the clock's own place, clear of the storm and the car. */
+.chase-call[data-tone="last"] {
+    top: calc(var(--unit) * 0.8);
+    transform: none;
+    font-size: calc(var(--unit) * 10);
+    color: #ff5a2c;
+}
+@keyframes chase-call {
+    from {
+        scale: 1.4;
+        opacity: 0;
+    }
+}
+@keyframes chase-go {
+    0% {
+        scale: 0.6;
+    }
+    20%,
+    60% {
+        scale: 1;
+        opacity: 1;
+    }
+    100% {
+        scale: 1.5;
+        opacity: 0;
+    }
 }
 .chase-big b {
     filter: brightness(1.35) saturate(1.05);
@@ -127,6 +198,10 @@
 .chase-moment.is-in {
     opacity: 1;
 }
+/* Under the last seconds. */
+.chase.is-ending .chase-moment {
+    top: 26%;
+}
 .chase-big {
     font-size: calc(var(--unit) * 3.3);
     font-weight: 800;
@@ -135,9 +210,6 @@
 .chase-moment.is-in[data-tone="bad"] .chase-big,
 .chase-moment.is-in[data-tone="good"] .chase-big {
     animation: chase-hit 0.32s cubic-bezier(0.1, 0.9, 0.2, 1);
-}
-.chase-moment[data-tone="count"] .chase-big {
-    font-size: calc(var(--unit) * 11);
 }
 @keyframes chase-hit {
     from {
@@ -188,12 +260,11 @@
 }
 .chase-line-funnel {
     position: absolute;
-    left: calc(var(--unit) * -1.4);
+    left: calc(var(--unit) * -2);
     bottom: 0;
-    width: calc(var(--unit) * 2.8);
-    height: calc(var(--unit) * 3.1);
-    background: linear-gradient(#e9e3d6, #a9a090);
-    clip-path: polygon(0 0, 100% 0, 78% 28%, 86% 34%, 66% 58%, 70% 64%, 56% 100%, 46% 100%, 40% 66%, 30% 60%, 30% 34%, 12% 26%);
+    width: calc(var(--unit) * 4);
+    height: calc(var(--unit) * 4);
+    background: #f3ead9;
 }
 .chase-line-gap {
     position: absolute;
@@ -240,17 +311,7 @@
     display: flex;
     justify-content: center;
     gap: calc(var(--unit) * 2.4);
-    max-height: calc(var(--unit) * 4);
     margin-top: calc(var(--unit) * 1.5);
-}
-.chase-tools.is-known {
-    opacity: 0;
-    max-height: 0;
-    margin-top: 0;
-    transition:
-        opacity 0.8s,
-        max-height 0.6s 0.8s,
-        margin-top 0.6s 0.8s;
 }
 .chase-tool {
     display: flex;
@@ -274,8 +335,8 @@
     margin-bottom: calc(var(--unit) * 0.35);
 }
 .chase-tool-bar {
-    width: calc(var(--unit) * 7);
-    height: calc(var(--unit) * 0.4);
+    width: calc(var(--unit) * 8);
+    height: calc(var(--unit) * 0.7);
     background: rgb(10 12 12 / 62%);
 }
 .chase-tool-fill {
@@ -439,9 +500,6 @@
 .chase-tools {
     padding-top: calc(var(--unit) * 1.6);
 }
-.chase-tools.is-known {
-    padding-top: calc(var(--unit) * 2.2);
-}
 .chase-run {
     display: flex;
     align-items: baseline;
@@ -515,16 +573,11 @@
 }
 /* The round's end. */
 .chase-clock.is-near {
-    font-size: calc(var(--unit) * 3.6);
+    font-size: calc(var(--unit) * 4.8);
     color: #ffc46b;
 }
 .chase-clock.is-last {
-    right: 50%;
-    top: calc(var(--unit) * 1.4);
-    transform: translateX(50%);
-    font-size: calc(var(--unit) * 5.6);
-    font-weight: 800;
-    color: #ff5a2c;
+    opacity: 0;
 }
 .chase-state.is-pale[data-rank="1"] .chase-state-name {
     color: #14110c;
@@ -561,10 +614,9 @@
     transform: scaleX(-1);
 }
 .chase-find-funnel {
-    width: calc(var(--unit) * 3.4);
-    height: calc(var(--unit) * 4);
+    width: calc(var(--unit) * 4.4);
+    height: calc(var(--unit) * 4.4);
     background: #f3ead9;
-    clip-path: polygon(0 0, 100% 0, 78% 28%, 86% 34%, 66% 58%, 70% 64%, 56% 100%, 46% 100%, 40% 66%, 30% 60%, 30% 34%, 12% 26%);
 }
 .chase.is-lined .chase-find,
 .chase.is-over .chase-find {
@@ -619,9 +671,8 @@
     left: calc(var(--unit) * 2 + var(--game-inset-left, 0px));
     top: max(calc(4.5rem + var(--game-inset-top, 0px)), calc(var(--game-inset-top-left-height, 0px) + 0.75rem));
 }
-.chase.is-touch .chase-clock:not(.is-last) {
-    right: calc(var(--unit) * 2 + var(--game-inset-right, 0px));
-    top: max(calc(var(--unit) * 1.7), calc(var(--game-inset-top-right-height, 0px) + 0.5rem));
+.chase.is-touch .chase-clock {
+    top: calc(var(--unit) * 1.5 + var(--game-inset-top, 0px));
 }
 .chase.is-touch .chase-over {
     padding-left: calc(var(--unit) * 5 + var(--game-inset-left, 0px));
@@ -645,8 +696,17 @@
     .chase.is-touch .chase-over-head {
         margin-left: 0;
     }
-    .chase.is-touch .chase-clock:not(.is-last) {
+    .chase.is-touch .chase-clock,
+    .chase.is-touch .chase-call[data-tone="last"] {
         top: max(9vh, calc(4.5rem + var(--game-inset-top, 0px)));
+    }
+}
+/* A phone on its side: the stick stands under the board, so it holds five rows,
+   the first four and mine. The rows' own code shows them by their style. */
+@media (min-aspect-ratio: 1/1) and (max-height: 600px) {
+    .chase.is-touch .chase-row:nth-child(n + 6):not(.is-mine),
+    .chase.is-touch .chase-row:nth-child(5):has(~ .is-mine) {
+        display: none !important;
     }
 }
 /* The smallest phone on its side: under the buttons and not between them. */

@@ -48,8 +48,8 @@ const drivers = createQuery(DriverTrait);
 const storm = makeStormMoment();
 function fillSeats(step: AuthoritativeStep) {
     const players = readPlayers(step.world);
-    const line = findRound(step.world)?.get(RoundTrait)?.line ?? Line.Waiting;
-    const wanted = line === Line.Waiting ? 0 : carsInAll;
+    const { line, hasDrivers } = findRound(step.world)?.get(RoundTrait) ?? { line: Line.Waiting, hasDrivers: false };
+    const wanted = line === Line.Waiting || !hasDrivers ? 0 : carsInAll;
     //  The driver with the least to lose gives its place up.
     let last: Entity | undefined;
     let least = Infinity;

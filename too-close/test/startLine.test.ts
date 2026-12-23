@@ -44,6 +44,36 @@ it("holds the line until the maker starts, then fills to eight and drives", asyn
     expect(roundOf(bea.world).phase).toBe(RoundPhase.Storm);
 });
 
+it("starts without computer drivers when the maker turns them off", async () => {
+    const room = await open();
+    const [ada, bea] = await room.joinPages([{ name: "Ada" }, { name: "Bea" }]);
+    const turn = async (page: TestPage, isOn: boolean) => await room.playUntil(sendCommand(page.world, rounds.commands.drivers, { isOn }));
+    expect(roundOf(bea.world).hasDrivers).toBe(true);
+    expect(await turn(bea, false)).toMatchObject({ status: "refused", reason: "not-the-maker" });
+    expect(await turn(ada, false)).toMatchObject({ status: "accepted" });
+    await room.play(0.5);
+    expect(roundOf(bea.world).hasDrivers).toBe(false);
+
+    await press(room, ada);
+    await room.play(readySeconds + 1);
+    expect(roundOf(room.world).phase).toBe(RoundPhase.Storm);
+    expect(peopleOf(room.world)).toEqual(["Ada", "Bea"]);
+    expect(carsOf(room.world)).toHaveLength(2);
+    expect(await turn(ada, true)).toMatchObject({ status: "refused", reason: "already-started" });
+    //  A person alone drives on, and the next round keeps the choice.
+    await bea.leave();
+    await room.play(1);
+    expect(carsOf(room.world)).toHaveLength(1);
+    await room.runAuthoritativeSystem((step) =>
+        setTrait(step, findRound(step.world)!, RoundTrait, { startedAt: roundOf(step.world).startedAt - stormSeconds }),
+    );
+    await room.playUntil(() => roundOf(room.world).phase === RoundPhase.Over, { maxSeconds: 5 });
+    await press(room, ada);
+    await room.play(readySeconds + 1);
+    expect(roundOf(room.world).phase).toBe(RoundPhase.Storm);
+    expect(carsOf(room.world)).toHaveLength(1);
+}, 120_000);
+
 it("lets anyone start once the maker is away, dropped or gone", async () => {
     const room = await open();
     const [ada, bea] = await room.joinPages([{ name: "Ada" }, { name: "Bea" }]);

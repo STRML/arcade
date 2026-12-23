@@ -2,7 +2,7 @@
 
 Everyone chases the same tornado. The closer you are, the faster you score, and the closest car scores most. Get too close and the storm throws you. So does a rival who slams you in.
 
-Up to 12 people share a room. Computer drivers fill it to eight cars and leave as people join.
+Up to 12 people share a room. Computer drivers fill it to eight cars and leave as people join. A private match can start without them.
 
 ## Run it
 

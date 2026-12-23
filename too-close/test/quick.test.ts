@@ -5,7 +5,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { game } from "../src/game";
 import { decideSearch, quickMatch, readSearch } from "../src/round/quick";
 import { rounds } from "../src/round/rounds";
-import { After, findRound, gatherSeconds, Line, overSeconds, quickReadySeconds, QuickState, RoundPhase, RoundTrait, StandingTrait, stormSeconds } from "../src/round/roundRecord";
+import { After, findRound, gatherSeconds, Line, overSeconds, readySeconds, QuickState, RoundPhase, RoundTrait, StandingTrait, stormSeconds } from "../src/round/roundRecord";
 
 const roundOf = (world: World) => findRound(world)!.get(RoundTrait)!;
 const carsOf = (world: World) => world.query(StandingTrait).map((car) => car.get(StandingTrait)!);
@@ -60,8 +60,8 @@ it("takes the whole group along at the maker's press, counts down, and brings it
     expect([...seen].every((state) => state === QuickState.Searching || state === QuickState.Found)).toBe(true);
     const came = readGameSeconds(storm.world);
     await storm.playUntil(() => roundOf(storm.world).phase === RoundPhase.Storm, { maxSeconds: 9 });
-    expect(readGameSeconds(storm.world) - came).toBeGreaterThan(quickReadySeconds - 0.5);
-    expect(readGameSeconds(storm.world) - came).toBeLessThan(quickReadySeconds + 3);
+    expect(readGameSeconds(storm.world) - came).toBeGreaterThan(readySeconds - 0.5);
+    expect(readGameSeconds(storm.world) - came).toBeLessThan(readySeconds + 3);
     expect(carsOf(storm.world)).toHaveLength(8);
     expect(peopleOf(storm.world)).toEqual(["Ada", "Bea"]);
     expect(roundOf(storm.world)).toMatchObject({ isQuick: true, quick: QuickState.None });
@@ -177,15 +177,15 @@ it("starts nobody's storm before each page shows the road", async () => {
     bea.sendLoaded();
     await storm.play(1);
     expect(roundOf(ada.world)).toMatchObject({ line: Line.Off, phase: RoundPhase.Ready });
-    expect(roundOf(ada.world).startedAt - readGameSeconds(storm.world)).toBeGreaterThan(quickReadySeconds - 1.5);
-    await storm.play(quickReadySeconds);
+    expect(roundOf(ada.world).startedAt - readGameSeconds(storm.world)).toBeGreaterThan(readySeconds - 1.5);
+    await storm.play(readySeconds);
     expect(roundOf(ada.world).phase).toBe(RoundPhase.Storm);
 }, 60_000);
 
 it("starts without a page that never loads", async () => {
     const storm = await openStorm();
     const ada = await storm.joinPage({ name: "Ada", loaded: false });
-    await storm.play(gatherSeconds + quickReadySeconds + 2);
+    await storm.play(gatherSeconds + readySeconds + 2);
     expect(roundOf(ada.world).phase).toBe(RoundPhase.Storm);
 }, 60_000);
 

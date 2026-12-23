@@ -1,7 +1,8 @@
 import { hitLoses } from "../round/leader";
 import { Vector3, type PerspectiveCamera } from "three";
 import { CarMode, liftRadius, slam } from "../car/drive";
-import { Line, paceSteps, readPaceStep, quickReadySeconds, RoundPhase, stormSeconds } from "../round/roundRecord";
+import { type Call, CallTone, lastSeconds, readCall } from "../round/calls";
+import { Line, paceSteps, readPaceStep, RoundPhase, stormSeconds } from "../round/roundRecord";
 import { readPaint } from "../views/car/paints";
 import { isAimedAt } from "../views/duel";
 import { readHeight } from "../world/land";
@@ -108,6 +109,7 @@ export function buildHud(host: HTMLElement) {
     let isTouch = false;
     const rows: Row[] = [];
     const clock = make("chase-clock", root);
+    const call = make("chase-call", root);
     const moment = make("chase-moment", root);
     const big = make("chase-big", moment);
     const small = make("chase-small", moment);
@@ -157,8 +159,6 @@ export function buildHud(host: HTMLElement) {
         const bar = make("chase-tool-bar", body);
         return { tool, fill: make("chase-tool-fill", bar) };
     };
-    let used = 0;
-    let slid = false;
     const slamTool = makeTool("Q  E", "Slam");
     const slideTool = makeTool("Space", "Slide");
     setClass(slideTool.tool, "is-ready", true);
@@ -197,6 +197,21 @@ export function buildHud(host: HTMLElement) {
         void moment.offsetWidth;
         moment.classList.add("is-in");
         momentUntil = shown.clock + seconds;
+    };
+    /** Each word lands as its sound does: once, when it changes. */
+    let called = "";
+    const stepCall = (now: Call | undefined) => {
+        const word = now ? `${now.tone} ${now.words}` : "";
+        if (word === called) return;
+        called = word;
+        setClass(call, "is-in", !!now);
+        if (!now) return;
+        setText(call, now.words);
+        setData(call, "tone", now.tone);
+        call.classList.remove("is-new");
+        void call.offsetWidth;
+        call.classList.add("is-new");
+        emit({ kind: ChaseEvent.Called, seat: -1, by: -1, tone: now.tone });
     };
     const stop = hear((note: ChaseNote) => {
         const mine = shown.mine?.seat ?? -2;
@@ -459,14 +474,16 @@ export function buildHud(host: HTMLElement) {
         place.project(camera);
         const gone = 1 - runLeft / runLinger;
         const left = ((place.x + 1) / 2) * size.width;
-        //  Under the line that says what just happened, never on it.
-        const top = Math.max((1 - place.y) / 2 - gone * 0.06, shown.clock < momentUntil + 0.5 ? 0.36 : shown.stormClock > stormSeconds - 10.5 ? 0.33 : 0) * size.height;
+        //  Under the clock and the line that says what just happened, never on them.
+        const top = Math.max((1 - place.y) / 2 - gone * 0.06, shown.clock < momentUntil + 0.5 ? 0.36 : shown.stormClock > stormSeconds - 10.5 ? 0.33 : 0.2) * size.height;
         //  Rivals' names give way to it.
         placed.push({ left, top, tall: size.height * 0.1, half: size.height * 0.12 });
         setStyle(mineRun, "transform", `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px) translate(-50%, -100%)`);
         //  In the second of a hit the two cars have the picture to themselves.
         const sinceHit = Math.min(...shown.cars.map((car) => (car.shovedAge >= 0 && (car === mine || car.shovedBy === mine.seat) ? car.shovedAge : 9)));
-        setStyle(mineRun, "opacity", ((1 - gone * gone) * Math.max(0, Math.min(1, (sinceHit - 1.2) * 4))).toFixed(2));
+        //  The start's word and the time left stand alone too.
+        const isCalled = called !== "" && call.dataset["tone"] !== CallTone.Last;
+        setStyle(mineRun, "opacity", isCalled ? "0" : ((1 - gone * gone) * Math.max(0, Math.min(1, (sinceHit - 1.2) * 4))).toFixed(2));
         setStyle(mineRun, "--paint", readPaint(mine.paint));
         setText(mineRunPoints, `+${Math.floor(mine.run)}`);
         const rank = isMine ? 1 : mine.share >= 0.5 ? 2 : mine.share > 0 ? 3 : lastRank;
@@ -506,11 +523,11 @@ export function buildHud(host: HTMLElement) {
             const isStorm = shown.phase === RoundPhase.Storm;
             const left = Math.max(0, stormSeconds - Math.max(0, shown.stormClock));
             setText(clock, `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`);
-            //  The end announces itself: the clock comes to the middle and counts.
-            const isLast = isStorm && left <= 10 && left > 0;
+            //  The last seconds are called out in the clock's own place (round/calls.ts).
+            const isLast = isStorm && left <= lastSeconds;
             setClass(clock, "is-last", isLast);
+            setClass(root, "is-ending", isLast);
             setClass(clock, "is-near", isStorm && !isLast && left <= 30);
-            if (isLast) setText(clock, String(Math.ceil(left)));
             setClass(root, "is-over", shown.phase === RoundPhase.Over);
             if (leader && isStorm && leader.seat !== lastLeader) {
                 lastLeader = leader.seat;
@@ -555,22 +572,11 @@ export function buildHud(host: HTMLElement) {
                 setStyle(boostTool.fill, "transform", `scaleX(${mine.boost.toFixed(3)})`);
                 setClass(boostTool.tool, "is-ready", mine.boost > 0.3);
             }
-            //  The keys step back once they are learned.
-            if (mine && mine.slamAge < passed * 1.5) used++;
             setClass(way, "is-in", mine?.mode === CarMode.Lifted && mine.modeAge > 0.35 && !mine.isBoosting);
-            if (mine?.isDrifting) slid = true;
-            setClass(tools, "is-known", used > 0 && slid);
             const isLined = !!round && round.line !== Line.Off;
             setClass(root, "is-lined", isLined);
-            if (shown.phase === RoundPhase.Ready && round && !isLined) {
-                const until = Math.ceil(round.startedAt - shown.clock);
-                setText(big, until > 0 && until <= quickReadySeconds ? String(until) : "");
-                setText(small, "");
-                setData(moment, "tone", "count");
-                setClass(moment, "is-in", true);
-                momentUntil = shown.clock + 0.6;
-            } else if (shown.clock > momentUntil || momentUntil > shown.clock + 10)
-                setClass(moment, "is-in", false);
+            stepCall(round && !isLined ? readCall(shown.phase, round.startedAt - shown.clock) : undefined);
+            if (shown.clock > momentUntil || momentUntil > shown.clock + 10) setClass(moment, "is-in", false);
             if (shown.phase === RoundPhase.Over && overFor !== shown.seed) {
                 overFor = shown.seed;
                 const order = [...shown.cars].sort((a, b) => b.told - a.told);

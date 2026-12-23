@@ -8,4 +8,4 @@ Each folder is one game as it was published. It is pinned to the engine version 
 
 To run one, with Node 24 or later: `cd too-close && npm install && npm run dev`
 
-Each game's folder holds its own license.
+The code is under the MIT No Attribution License, as [LICENSE](LICENSE) says. The assets keep their own licenses, which each game's folder names.

@@ -6,7 +6,7 @@ export const lobby = { listed: false };
 /** A storm with whoever comes, whose rounds start by themselves. */
 export const quick = { listed: false };
 /** How long a search waits for others before it leaves with whoever came. */
-export const searchSeconds = 6;
+export const searchSeconds = 10;
 
 export const room = defineRoom({
     tickRate: 60,

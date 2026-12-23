@@ -38,13 +38,14 @@ function readLine(world: World) {
         .sort((a, b) => a.seat - b.seat)
         .map(({ car, seat, name, paint }) => ({ car, seat, name, paint, isMine: seat === mine }));
     const own = people.find((each) => each.isMine);
-    const { isQuick, quick } = round;
+    const { isQuick, quick, hasDrivers } = round;
     return {
         people,
         host: people.length > 1 ? round.starter : -1,
         paint: readPaint(own?.paint ?? 0),
         isQuick,
         quick,
+        hasDrivers,
         searched: isQueued(quick) ? Math.max(0, Math.floor(readGameSeconds(world) - round.searchedAt)) : 0,
         maker: people.find((each) => each.seat === round.starter && !each.isMine)?.name ?? null,
     };
@@ -132,7 +133,7 @@ const pressedMs = 1500;
 
 /** The two ways into a round. Neither press starts one: Quick play searches
  *  until Cancel, and Private match shows who is in, with its own start. */
-function Ways({ quick, searched, maker, isPrivate, setPrivate }: { quick: string; searched: number; maker: string | null; isPrivate: boolean; setPrivate: (isPrivate: boolean) => void }) {
+function Ways({ quick, searched, maker, hasDrivers, isPrivate, setPrivate }: { quick: string; searched: number; maker: string | null; hasDrivers: boolean; isPrivate: boolean; setPrivate: (isPrivate: boolean) => void }) {
     const world = useWorld();
     const [isPressed, setPressed] = useState(false);
     const search = async () => {
@@ -157,13 +158,26 @@ function Ways({ quick, searched, maker, isPrivate, setPrivate }: { quick: string
             </>
         );
     }
-    if (maker) return <p className="line-wait">Waiting for {maker} to start</p>;
+    if (maker)
+        return (
+            <Choice says={hasDrivers ? "computer drivers fill the open cars" : "no computer drivers"}>
+                <p className="line-wait">Waiting for {maker} to start</p>
+            </Choice>
+        );
     if (isPrivate || quick === QuickState.None)
         return (
             <>
-                <Choice says="computer drivers fill the open cars">
+                <Choice says={hasDrivers ? "computer drivers fill the open cars" : "only who is here"}>
                     <Button className="line-button is-start" onPress={() => void sendCommand(world, rounds.commands.start, {})}>
                         <Mark of="play" /> {isPrivate ? "Start private match" : "Start round"}
+                    </Button>
+                </Choice>
+                <Choice says={"\u00a0"}>
+                    <Button
+                        className={`line-button is-small line-switch${hasDrivers ? " is-on" : ""}`}
+                        onPress={() => void sendCommand(world, rounds.commands.drivers, { isOn: !hasDrivers })}
+                    >
+                        Computer drivers <b>{hasDrivers ? "On" : "Off"}</b>
                     </Button>
                 </Choice>
                 {isPrivate ? (
@@ -206,7 +220,7 @@ export function StartLine({ isTouch }: { isTouch: boolean }) {
         if (isAway) setPrivate(false);
     }, [isAway]);
     if (!line) return null;
-    const { isQuick, quick, searched, maker, paint, people, host } = line;
+    const { isQuick, quick, hasDrivers, searched, maker, paint, people, host } = line;
     const canAsk = !isQuick && (canInvite || import.meta.env.DEV);
     const rows = Math.max(leastRows, people.length + (canAsk ? 1 : 0));
     return (
@@ -240,7 +254,7 @@ export function StartLine({ isTouch }: { isTouch: boolean }) {
                         Waiting for players
                     </p>
                 ) : (
-                    <Ways quick={quick} searched={searched} maker={maker} isPrivate={isPrivate} setPrivate={setPrivate} />
+                    <Ways quick={quick} searched={searched} maker={maker} hasDrivers={hasDrivers} isPrivate={isPrivate} setPrivate={setPrivate} />
                 )}
                 {isTouch ? (
                     <Button className="line-button" onPress={() => tapInput(driving.inputs.horn)}>
