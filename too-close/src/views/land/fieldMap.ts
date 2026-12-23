@@ -195,15 +195,32 @@ const waySheet = sheet(ways, false, true);
 
 /** x metres inside a field's border, y to a lane, z to a creek, w inside a yard. */
 export const readNear = (p: any): any => texture(nearSheet, p.div(patternSpan));
+/** Explicit LOD 0 variant for non-uniform control flow. */
+export const readNear0 = (p: any): any => (texture(nearSheet, p.div(patternSpan)) as any).level(0);
 /** rgb what grows, w how high it stands in metres. */
 export const readTint = (p: any): any => {
     const held = texture(tintSheet, p.div(patternSpan)) as any;
+    return vec4(held.rgb.mul(held.rgb), held.a.mul(255 / 200));
+};
+/** Explicit LOD 0 variant for non-uniform control flow. */
+export const readTint0 = (p: any): any => {
+    const held = (texture(tintSheet, p.div(patternSpan)) as any).level(0) as any;
+    return vec4(held.rgb.mul(held.rgb), held.a.mul(255 / 200));
+};
+/** Explicit gradient variant preserving mip/aniso filtering inside non-uniform control flow. */
+export const readTintGrad = (p: any, dx: any, dy: any): any => {
+    const held = (texture(tintSheet, p.div(patternSpan)) as any).grad(dx, dy) as any;
     return vec4(held.rgb.mul(held.rgb), held.a.mul(255 / 200));
 };
 /** x the crop, y 1 where rows run along z, z the field's own number, w its
  *  bend in metres, over 30 for a circle. */
 export const readWay = (p: any): any => {
     const held = texture(waySheet, p.div(patternSpan)) as any;
+    return vec4(held.x.mul(255 / 40).add(0.1).floor(), held.y, held.z, held.w.mul(255 / 8));
+};
+/** Explicit LOD 0 variant for non-uniform control flow. */
+export const readWay0 = (p: any): any => {
+    const held = (texture(waySheet, p.div(patternSpan)) as any).level(0) as any;
     return vec4(held.x.mul(255 / 40).add(0.1).floor(), held.y, held.z, held.w.mul(255 / 8));
 };
 /** Whether any of `crop` grows in the square of `half` metres round x, z. */

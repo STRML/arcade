@@ -14,7 +14,7 @@ scarTexture.minFilter = LinearFilter;
 scarTexture.needsUpdate = true;
 
 export const readScar = /*@__PURE__*/ Fn(([p]: [any]) =>
-    texture(scarTexture, p.div(reach * 2).add(0.5)).r,
+    (texture(scarTexture, p.div(reach * 2).add(0.5)) as any).level(0).r,
 );
 
 let paintedTo = 0;

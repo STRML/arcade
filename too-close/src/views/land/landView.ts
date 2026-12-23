@@ -24,8 +24,8 @@ export const byCrop = (crop: any, values: readonly number[]): any =>
  *  low. */
 export const readWildTint = /*@__PURE__*/ Fn(([p, creek]: [any, any]) => {
     const noise = readStormNoise();
-    const drift = texture3D(noise, vec3(p.x.div(58), 0.22, p.y.div(58))).r;
-    const ragged = texture3D(noise, vec3(p.x.div(9), 0.81, p.y.div(9))).r;
+    const drift = texture3D(noise, vec3(p.x.div(58), 0.22, p.y.div(58)), 0).r;
+    const ragged = texture3D(noise, vec3(p.x.div(9), 0.81, p.y.div(9)), 0).r;
     const gold = smoothstep(0.3, 0.62, drift.mul(0.6).add(ragged.mul(0.4)));
     const dry = mix(vec3(0.074, 0.076, 0.032), vec3(0.2, 0.156, 0.075), gold);
     return mix(vec3(0.042, 0.058, 0.021), dry, smoothstep(3, 15, creek.add(ragged.mul(5))));
@@ -47,7 +47,7 @@ const readSheen = /*@__PURE__*/ Fn(([light]: [any]) => {
 export const readSunbreak = /*@__PURE__*/ Fn(([p]: [any]) => {
     const noise = readStormNoise();
     const drift = stormUniforms.seconds.mul(0.0016);
-    const lit = texture3D(noise, vec3(p.x.div(760).add(drift), 0.44, p.y.div(520).sub(drift))).r;
+    const lit = texture3D(noise, vec3(p.x.div(760).add(drift), 0.44, p.y.div(520).sub(drift)), 0).r;
     return mix(vec3(0.76, 0.8, 0.86), vec3(1.42, 1.26, 1.02), smoothstep(0.36, 0.64, lit));
 });
 
@@ -115,7 +115,14 @@ export function readRows(p: any, near: any, way: any) {
     const isTurned = near.x.lessThan(8.4).or(isRound);
     //  A rake, a plow and a combine are steered by eye: their rows wander, a
     //  planter's do not.
-    const drift = texture3D(readStormNoise(), vec3(p.x.div(34), 0.93, p.y.div(34))).r.sub(0.5).mul(byCrop(way.x, [0, 0, 0, 0.5, 2.4, 0.7]));
+    const driftScale = byCrop(way.x, [0, 0, 0, 0.5, 2.4, 0.7]).toVar();
+    const drift = Fn(() => {
+        const d = float(0).toVar();
+        If(driftScale.greaterThan(0.01), () => {
+            d.assign(texture3D(readStormNoise(), vec3(p.x.div(34), 0.93, p.y.div(34)), 0).r.sub(0.5).mul(driftScale));
+        });
+        return d;
+    })();
     return { across: (isTurned.select(near.x, straight) as any).add(drift), along, isAlongZ, isTurned, straight };
 }
 

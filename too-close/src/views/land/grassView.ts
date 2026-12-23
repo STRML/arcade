@@ -1,5 +1,5 @@
-import { DataTexture, FloatType, Group, HalfFloatType, InstancedBufferGeometry, Mesh, MeshLambertNodeMaterial, NearestFilter, NodeMaterial, QuadMesh, RenderTarget, RGBAFormat, Vector2, type BufferGeometry, type PerspectiveCamera, type Renderer } from "three/webgpu";
-import { attribute, cameraPosition, clamp, cos, dot, float, floor, fract, instanceIndex, length, max, min, mix, normalize, outputStruct, positionGeometry, positionWorld, pow, sin, smoothstep, step, texture, texture3D, transformNormalToView, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { DataTexture, FloatType, Group, HalfFloatType, InstancedBufferGeometry, Mesh, MeshLambertNodeMaterial, NearestFilter, NodeMaterial, QuadMesh, RenderTarget, RGBAFormat, Vector2, Vector4, type BufferGeometry, type PerspectiveCamera, type Renderer } from "three/webgpu";
+import { attribute, cameraPosition, clamp, cos, dot, float, floor, Fn, fract, If, instanceIndex, length, max, min, mix, normalize, outputStruct, positionGeometry, positionWorld, pow, sin, smoothstep, step, struct, texture, texture3D, transformNormalToView, uniform, uniformArray, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { Crop } from "../../world/fields";
 import { readHeight, roadHalf, roadSpacing } from "../../world/land";
 import { withNearAir } from "../air";
@@ -8,7 +8,7 @@ import { stormUniforms } from "../storm/atmosphere";
 import { readStormNoise } from "../storm/noise";
 import { readStroke, ringUniforms } from "../storm/ring";
 import { Blade, readBlades } from "./blades";
-import { holdsCrop, readNear, readTint, readWay } from "./fieldMap";
+import { holdsCrop, readNear0, readTint0, readWay0 } from "./fieldMap";
 import { readHeightNode, readRoadOff } from "./heightNodes";
 import { byCrop, rakedHigh, readRows, readStray, readSunbreak, readSwath, readWildTint, readWindrow } from "./landView";
 import { makeCards, makeCorn, makeFlower } from "./plants";
@@ -102,148 +102,171 @@ const readFirst = (seed: any, side: any, size: any, middle: any): any => {
 /** Every plant, worked out once a frame in one small target, one texel a
  *  plant. The corners only read it: a plant has up to 90 of them, and each
  *  would look up the land, the noise and the wind again. */
-function makeTable({ parts, rows, seeds }: Laid, middle: any, high: any) {
+function makeTable({ parts, rows, seeds }: Laid, middle: any, high: any, sheetActive: any) {
     const held = new DataTexture(seeds as never, tableWide, rows, RGBAFormat, FloatType);
     held.needsUpdate = true;
-    const seed = (texture(held, uv()) as any).toVar();
     const row = uv().y.mul(rows);
+    const activeFlags = [sheetActive.x, sheetActive.y, sheetActive.z, sheetActive.w];
+    const isActive = parts.slice(1).reduce((found: any, part, i) => row.greaterThan(part.from).select(activeFlags[i + 1] ?? float(0), found), activeFlags[0] ?? float(0)) as any;
     /** One of the sheets' own values by the row it is written on. */
     const bySheet = (read: (part: (typeof parts)[number]) => number): any => parts.slice(1).reduce((found: any, part) => row.greaterThan(part.from).select(float(read(part)), found), float(read(parts[0] as (typeof parts)[number])));
-    const isFar = bySheet(({ plant }) => Number(plant === Plant.FarCard)).toVar() as any;
-    const isCorn = bySheet(({ plant }) => Number(plant === Plant.Corn)).toVar() as any;
-    const isFlower = bySheet(({ plant }) => Number(plant === Plant.Flower)).toVar() as any;
-    const reach = bySheet((part) => part.reach).toVar() as any;
-    const full = bySheet((part) => part.reach * (1 - 1 / part.side)).toVar() as any;
-    const first = readFirst(seed, bySheet((part) => part.side), reach.mul(2), middle).toVar();
-    //  One that would stand on the road stands in its verge instead, so the
-    //  verge is twice as thick for nothing.
-    const crowd = (value: any): any => {
-        const share = fract(value.div(roadSpacing).add(0.5)).sub(0.5).mul(roadSpacing);
-        const inside = share.abs();
-        return value.add(step(inside, roadHalf + 0.9).mul(share.sign()).mul(roadHalf + 0.9 + 0.2));
-    };
-    const firstOff = readRoadOff(first) as any;
-    const isAcross = firstOff.x.lessThan(firstOff.y);
-    const set = vec2(isAcross.select(crowd(first.x), first.x), isAcross.select(first.y, crowd(first.y))).toVar() as any;
-    const near = readNear(set).toVar() as any;
-    const way = readWay(set).toVar() as any;
-    const crop = way.x;
-    const isRows = byCrop(crop, [0, 0, 1, 0, 0, 0]);
-    const isWheat = byCrop(crop, [0, 1, 0, 0, 0, 0]);
-    const isHay = byCrop(crop, [0, 0, 0, 0, 1, 0]);
-    const isStubble = byCrop(crop, [0, 0, 0, 0, 0, 1]);
-    const lines = readRows(set, near, way);
-    //  Row crops stand in their rows, and the last few rows go round the field.
-    const inward2 = vec2((readNear(set.add(vec2(1, 0))) as any).x.sub((readNear(set.sub(vec2(1, 0))) as any).x), (readNear(set.add(vec2(0, 1))) as any).x.sub((readNear(set.sub(vec2(0, 1))) as any).x)) as any;
-    const round2 = inward2.div(max(length(inward2), 0.01));
-    const nudge = floor(lines.across.div(0.94).add(0.5)).mul(0.94).sub(lines.across).mul(0.93).mul(isRows).mul(step(0.3, near.x));
-    const place = set.add(lines.isTurned.select(round2.mul(nudge), lines.isAlongZ.select((vec2 as any)(nudge, 0), (vec2 as any)(0, nudge)))).toVar() as any;
-    //  From high up the fine plants go, and the ground stands for them.
-    const flatAway = place.sub(middle) as any;
-    const away = length(vec3(flatAway.x, flatAway.y, high));
-    const noise = readStormNoise();
-    const off = readRoadOff(place) as any;
-    const road = min(off.x, off.y);
-    const clump = texture3D(noise, vec3(place.x.div(11), 0.4, place.y.div(11))).r.toVar() as any;
-    const ragged = texture3D(noise, vec3(place.x.div(3.1), 0.8, place.y.div(3.1))).r.toVar() as any;
-    const tint = readTint(place).toVar() as any;
-    const scar = readScar(place) as any;
-    const press = readPress(place) as any;
-    //  The ground's own border, some plants a step past it.
-    const field = smoothstep(-0.2, 0.3, near.x.add(readStray(texture3D(noise, vec3(place.x.div(7.3), 0.2, place.y.div(7.3))).r)).add(seed.z.sub(0.5).mul(1.5))).toVar() as any;
-    //  Each plant goes at a distance of its own, so no line shows where one
-    //  sheet hands over to the next.
-    const own = fract(seed.z.mul(7.31).add(seed.w.mul(3.7))) as any;
-    const edge = smoothstep(full, full.mul(0.86), away.add(own.mul(full).mul(0.34)));
-    const handed = mix(float(1), smoothstep(full.mul(0.2), full.mul(0.25), away.add(own.mul(full).mul(0.12))).mul(smoothstep(13, 3, high)), isFar);
-    const verge = smoothstep(roadHalf + 0.75, roadHalf + 2.6, road.add(ragged.sub(0.5).mul(1.9)));
-    const lane = near.y;
-    const isLane = smoothstep(2.6, 1.9, lane);
-    const inRut = smoothstep(0.75, 0.45, lane.sub(0.88).abs());
-    const yard = smoothstep(-1, 1, near.w);
-    const stream = near.z;
-    const windrow = readWindrow(lines.across, float(0.5)).mul(isHay).mul(field).toVar() as any;
-    const swath = readSwath(lines.across, ragged).mul(isStubble).mul(field).toVar() as any;
-    //  Bare soil, ruts, open water and a yard's trodden middle grow nothing.
-    const wildTall = mix(float(0.3), float(0.95), smoothstep(0.24, 0.66, clump.mul(0.7).add(ragged.mul(0.3)))).mul(mix(float(0.42), float(1), smoothstep(roadHalf + 1, roadHalf + 4.6, road))).add(smoothstep(7, 3.4, stream).mul(0.55));
-    const open = verge
-        .mul(inRut.mul(isLane).oneMinus())
-        .mul(isLane.mul(0.72).oneMinus())
-        .mul(mix(float(1), step(0.62, clump.add(seed.z.mul(0.35))).mul(0.4), yard))
-        .mul(smoothstep(1.7, 2.7, stream.add(ragged.sub(0.5))));
-    //  By the torn strip whole tufts are left between bare ones, each plant with
-    //  its own hold on the ground.
-    const hold = seed.z.mul(0.3).add(clump.sub(0.5).mul(0.9)).add(ragged.sub(0.5).mul(0.7)).add(0.2) as any;
-    const kept = mix(float(1), smoothstep(0.08, -0.08, scar.sub(max(hold, 0.03))), step(0.02, scar)) as any;
-    const hem = smoothstep(0.01, 0.24, scar) as any;
-    //  Seen from above, short stuff on cards is only lines.
-    const isLow = max(max(isHay.mul(windrow.oneMinus()), isStubble), byCrop(crop, [1, 0, 0, 0, 0, 0])).mul(field) as any;
-    //  And from the side, cut ground far off is scraps on bare land: there the
-    //  ground's own color says it better.
-    const cut = max(isHay, isStubble).mul(field) as any;
-    const isByCar = smoothstep(50, 30, away.add(own.mul(14))) as any;
-    const stands = open.mul(mix(float(1), smoothstep(7, 0.5, high), isLow)).mul(mix(float(1), isByCar, cut)).mul(edge).mul(handed).mul(kept) as any;
-    const inRows = isRows.mul(field).toVar() as any;
-    //  Thin and low along its border, where the machine turned.
-    const hemmed = mix(float(0.7), float(1), smoothstep(0, 3.6, near.x.add(ragged.sub(0.5).mul(3)))) as any;
-    //  Wheat has the sprayer's two wheel lines through it, and lies over in
-    //  patches where rain and wind have had it.
-    const wheat = isWheat.mul(field) as any;
-    const trail = smoothstep(0.42, 0.26, lines.across.div(24).fract().sub(0.5).mul(24).abs().sub(1).abs()).mul(wheat) as any;
-    const patch = texture3D(noise, vec3(place.x.div(31), 0.23, place.y.div(31))) as any;
-    const lodged = smoothstep(0.6, 0.7, patch.r.add(ragged.sub(0.5).mul(0.16))).mul(wheat).toVar() as any;
-    const flowers = field.oneMinus().mul(step(0.5, texture3D(noise, vec3(place.x.div(23), 0.11, place.y.div(23))).g.add(seed.w.sub(0.5).mul(0.3))));
-    const share = mix(mix(mix(inRows.oneMinus(), float(1), isFar), step(0.5, inRows), isCorn), flowers, isFlower);
-    const cropTall = tint.w.mul(hemmed).add(windrow.mul(0.13).mul(smoothstep(1.5, 9, high).mul(0.5).oneMinus())) as any;
-    //  A field is no lawn: it stands high in one place and thin in the next.
-    const uneven = mix(mix(float(0.8), float(1.16), clump).mul(mix(float(0.88), float(1.1), ragged)), float(0.96), isFar.mul(0.6));
-    const tall = mix(mix(wildTall.mul(0.92), cropTall.mul(uneven), field), wildTall.mul(1.05).add(0.1), isFlower).mul(mix(float(0.78), float(1.22), seed.z)) as any;
-    //  The wind goes in to the funnel and round it, in gusts that run through
-    //  the crop: from 90 metres in, everything points at the storm.
-    const toStorm = vec2(stormUniforms.foot.x, stormUniforms.foot.y).sub(place) as any;
-    const far = max(length(toStorm), 1).toVar() as any;
-    const inward = toStorm.div(far) as any;
-    const round = vec2(inward.y, inward.x.negate()) as any;
-    const near90 = smoothstep(96, 24, far).toVar() as any;
-    //  Round the foot it is pressed to the dirt before it is torn out.
-    const pressed = smoothstep(37, 21, far.add(clump.sub(0.5).mul(16))).toVar() as any;
-    const above = smoothstep(1.5, 9, high) as any;
-    const height = tall.mul(stands).mul(pressed.mul(above).mul(1.4).oneMinus().max(0)).mul(share).mul(mix(float(1), float(0.5), pressed)).mul(press.z.mul(0.6).oneMinus()).mul(max(trail, swath.y).mul(0.93).oneMinus()).mul(lodged.mul(0.38).oneMinus()).mul(mix(float(1), float(1.06), isFar)) as any;
-    const gust = texture3D(noise, vec3(place.x.div(46).sub(round.x.mul(stormUniforms.seconds).mul(0.3)), stormUniforms.seconds.mul(0.05), place.y.div(46).sub(round.y.mul(stormUniforms.seconds).mul(0.3)))).r.toVar() as any;
-    const shiver = sin(stormUniforms.seconds.mul(15).add(seed.w.mul(40)).add(place.x)).mul(near90.mul(0.15).add(0.03));
-    const stiff = mix(float(1), float(0.74), inRows);
-    //  How far over it goes, in radians, and which way.
-    const over = mix(gust.mul(0.62).add(0.05), gust.mul(0.62).add(0.52).add(pressed.mul(0.5)), near90).add(shiver).add(max(lodged.mul(0.75), hem.mul(0.8))).mul(stiff).mul(max(windrow, swath.x).mul(0.6).oneMinus()).mul(max(windrow, isHay).mul(above).mul(0.75).oneMinus());
-    const blown = round.mul(mix(float(0.9), float(0.4), near90)).add(inward.mul(mix(float(0.5), float(0.95), near90))).mul(over);
-    const loose = vec2(cos(seed.w.mul(6.283)), sin(seed.w.mul(6.283))).mul(seed.z.mul(0.2).add(max(windrow, swath.x).mul(1.1))) as any;
-    const isFlat = clamp(length(press.xy), 0, 1);
-    const bend = mix((blown as any).add(loose), press.xy.mul(1.9).add(loose), isFlat) as any;
-    const kind = mix(mix(float(Blade.Grass), float(Blade.Seeded), step(0.42, clump.add(seed.z.sub(0.5).mul(0.7))).mul(step(0.5, tall))), mix(mix(float(Blade.Grass), float(Blade.Wheat), isWheat), float(Blade.Broad), isRows), step(0.5, field)) as any;
-    //  A card in a row crop lies along its row.
-    const turned = isRows.mul(field).greaterThan(0.5).select(lines.isAlongZ.select(0.25, 0).add(seed.w.sub(0.5).mul(0.05)).add(0.03), seed.w.mul(0.9).add(0.03));
-    const cropTint = mix(tint.xyz.mul(isWheat.mul(0.14).oneMinus()), vec3(0.36, 0.265, 0.105), max(max(windrow, isHay.mul(0.2)), swath.x.mul(0.75)));
-    const lush = mix(readWildTint(place, near.z) as any, cropTint, field) as any;
-    //  The gold sun takes green to lime: a little gray keeps it a leaf.
-    const grown = mix((vec3 as any)(dot(lush, vec3(0.32, 0.5, 0.18))), lush, 0.8) as any;
-    const vary = mix(float(1), float(0.35), isFar).mul(above.mul(0.6).oneMinus()).mul(isWheat.mul(field).mul(0.62).oneMinus());
-    const color = grown
-        .mul(mix(vec3(1), mix(vec3(0.84, 0.86, 0.82), vec3(1.1, 1.08, 1.02), smoothstep(0.35, 0.65, patch.g)), wheat))
-        .mul(readSunbreak(place) as any)
-        .mul(mix(float(1), mix(float(0.7), float(1.28), seed.z), vary))
-        .mul(mix(vec3(1), mix(vec3(1.14, 0.95, 0.74), vec3(0.86, 1.05, 1), seed.w), vary))
-        .mul(mix(vec3(1), vec3(0.62, 0.5, 0.4), hem.mul(seed.w.mul(0.5).add(0.5)))) as any;
-    //  Where it stands is kept as a step from its even place: half floats hold
-    //  a few metres to the millimetre, and a mile of land not at all.
-    const moved = place.sub(first) as any;
     const target = new RenderTarget(tableWide, rows, { count: 3, type: HalfFloatType, format: RGBAFormat, magFilter: NearestFilter, minFilter: NearestFilter, depthBuffer: false, generateMipmaps: false });
     const material = new NodeMaterial();
     material.name = "grass table";
-    material.fragmentNode = outputStruct(
-        vec4(moved.x, moved.y, (readHeightNode(place) as any).add(windrow.mul(windrow).mul(rakedHigh * 0.8).mul(press.z.mul(0.8).oneMinus())), height),
-        //  The last holds two: whole when a car laid it flat, and how pressed it is.
-        vec4(bend.x, bend.y, kind.add(turned), pressed.mul(0.9).add(step(0.5, isFlat))),
-        vec4(color, gust.mul(near90.add(0.35))),
-    ) as never;
+    const TableOut = struct({ m0: "vec4", m1: "vec4", m2: "vec4" });
+    const rowData = (Fn(() => {
+        const out0 = vec4(0).toVar() as any;
+        const out1 = vec4(0).toVar() as any;
+        const out2 = vec4(0).toVar() as any;
+        If(isActive.greaterThan(0.5), () => {
+            const seed = (texture(held, uv()) as any).level(0).toVar();
+            const isFar = bySheet(({ plant }) => Number(plant === Plant.FarCard)).toVar() as any;
+            const isCorn = bySheet(({ plant }) => Number(plant === Plant.Corn)).toVar() as any;
+            const isFlower = bySheet(({ plant }) => Number(plant === Plant.Flower)).toVar() as any;
+            const reach = bySheet((part) => part.reach).toVar() as any;
+            const full = bySheet((part) => part.reach * (1 - 1 / part.side)).toVar() as any;
+            const first = readFirst(seed, bySheet((part) => part.side), reach.mul(2), middle).toVar();
+            //  One that would stand on the road stands in its verge instead, so the
+            //  verge is twice as thick for nothing.
+            const crowd = (value: any): any => {
+                const share = fract(value.div(roadSpacing).add(0.5)).sub(0.5).mul(roadSpacing);
+                const inside = share.abs();
+                return value.add(step(inside, roadHalf + 0.9).mul(share.sign()).mul(roadHalf + 0.9 + 0.2));
+            };
+            const firstOff = readRoadOff(first) as any;
+            const isAcross = firstOff.x.lessThan(firstOff.y);
+            const set = vec2(isAcross.select(crowd(first.x), first.x), isAcross.select(first.y, crowd(first.y))).toVar() as any;
+            const near = readNear0(set).toVar() as any;
+            const way = readWay0(set).toVar() as any;
+            const crop = way.x;
+            const isRows = byCrop(crop, [0, 0, 1, 0, 0, 0]);
+            const isWheat = byCrop(crop, [0, 1, 0, 0, 0, 0]);
+            const isHay = byCrop(crop, [0, 0, 0, 0, 1, 0]);
+            const isStubble = byCrop(crop, [0, 0, 0, 0, 0, 1]);
+            const lines = readRows(set, near, way);
+            //  Row crops stand in their rows, and the last few rows go round the field.
+            const place = set.toVar() as any;
+            If(isRows.greaterThan(0.5).and(near.x.greaterThan(0.3)), () => {
+                const nudge = floor(lines.across.div(0.94).add(0.5)).mul(0.94).sub(lines.across).mul(0.93);
+                If(lines.isTurned, () => {
+                    const inward2 = vec2((readNear0(set.add(vec2(1, 0))) as any).x.sub((readNear0(set.sub(vec2(1, 0))) as any).x), (readNear0(set.add(vec2(0, 1))) as any).x.sub((readNear0(set.sub(vec2(0, 1))) as any).x)) as any;
+                    const round2 = inward2.div(max(length(inward2), 0.01));
+                    place.assign(set.add(round2.mul(nudge)));
+                }).Else(() => {
+                    place.assign(set.add(lines.isAlongZ.select((vec2 as any)(nudge, 0), (vec2 as any)(0, nudge))));
+                });
+            });
+            //  From high up the fine plants go, and the ground stands for them.
+            const flatAway = place.sub(middle) as any;
+            const away = length(vec3(flatAway.x, flatAway.y, high));
+            const noise = readStormNoise();
+            const off = readRoadOff(place) as any;
+            const road = min(off.x, off.y);
+            const clump = texture3D(noise, vec3(place.x.div(11), 0.4, place.y.div(11)), 0).r.toVar() as any;
+            const ragged = texture3D(noise, vec3(place.x.div(3.1), 0.8, place.y.div(3.1)), 0).r.toVar() as any;
+            const tint = readTint0(place).toVar() as any;
+            const scar = readScar(place) as any;
+            const press = readPress(place) as any;
+            //  The ground's own border, some plants a step past it.
+            const field = smoothstep(-0.2, 0.3, near.x.add(readStray(texture3D(noise, vec3(place.x.div(7.3), 0.2, place.y.div(7.3)), 0).r)).add(seed.z.sub(0.5).mul(1.5))).toVar() as any;
+            //  Each plant goes at a distance of its own, so no line shows where one
+            //  sheet hands over to the next.
+            const own = fract(seed.z.mul(7.31).add(seed.w.mul(3.7))) as any;
+            const edge = smoothstep(full, full.mul(0.86), away.add(own.mul(full).mul(0.34)));
+            const handed = mix(float(1), smoothstep(full.mul(0.2), full.mul(0.25), away.add(own.mul(full).mul(0.12))).mul(smoothstep(13, 3, high)), isFar);
+            const verge = smoothstep(roadHalf + 0.75, roadHalf + 2.6, road.add(ragged.sub(0.5).mul(1.9)));
+            const lane = near.y;
+            const isLane = smoothstep(2.6, 1.9, lane);
+            const inRut = smoothstep(0.75, 0.45, lane.sub(0.88).abs());
+            const yard = smoothstep(-1, 1, near.w);
+            const stream = near.z;
+            const windrow = readWindrow(lines.across, float(0.5)).mul(isHay).mul(field).toVar() as any;
+            const swath = readSwath(lines.across, ragged).mul(isStubble).mul(field).toVar() as any;
+            //  Bare soil, ruts, open water and a yard's trodden middle grow nothing.
+            const wildTall = mix(float(0.3), float(0.95), smoothstep(0.24, 0.66, clump.mul(0.7).add(ragged.mul(0.3)))).mul(mix(float(0.42), float(1), smoothstep(roadHalf + 1, roadHalf + 4.6, road))).add(smoothstep(7, 3.4, stream).mul(0.55));
+            const open = verge
+                .mul(inRut.mul(isLane).oneMinus())
+                .mul(isLane.mul(0.72).oneMinus())
+                .mul(mix(float(1), step(0.62, clump.add(seed.z.mul(0.35))).mul(0.4), yard))
+                .mul(smoothstep(1.7, 2.7, stream.add(ragged.sub(0.5))));
+            //  By the torn strip whole tufts are left between bare ones, each plant with
+            //  its own hold on the ground.
+            const hold = seed.z.mul(0.3).add(clump.sub(0.5).mul(0.9)).add(ragged.sub(0.5).mul(0.7)).add(0.2) as any;
+            const kept = mix(float(1), smoothstep(0.08, -0.08, scar.sub(max(hold, 0.03))), step(0.02, scar)) as any;
+            const hem = smoothstep(0.01, 0.24, scar) as any;
+            //  Seen from above, short stuff on cards is only lines.
+            const isLow = max(max(isHay.mul(windrow.oneMinus()), isStubble), byCrop(crop, [1, 0, 0, 0, 0, 0])).mul(field) as any;
+            //  And from the side, cut ground far off is scraps on bare land: there the
+            //  ground's own color says it better.
+            const cut = max(isHay, isStubble).mul(field) as any;
+            const isByCar = smoothstep(50, 30, away.add(own.mul(14))) as any;
+            const stands = open.mul(mix(float(1), smoothstep(7, 0.5, high), isLow)).mul(mix(float(1), isByCar, cut)).mul(edge).mul(handed).mul(kept) as any;
+            const inRows = isRows.mul(field).toVar() as any;
+            //  Thin and low along its border, where the machine turned.
+            const hemmed = mix(float(0.7), float(1), smoothstep(0, 3.6, near.x.add(ragged.sub(0.5).mul(3)))) as any;
+            //  Wheat has the sprayer's two wheel lines through it, and lies over in
+            //  patches where rain and wind have had it.
+            const wheat = isWheat.mul(field).toVar() as any;
+            const trail = smoothstep(0.42, 0.26, lines.across.div(24).fract().sub(0.5).mul(24).abs().sub(1).abs()).mul(wheat) as any;
+            const patch = vec4(0).toVar() as any;
+            If(wheat.greaterThan(0.005), () => {
+                patch.assign(texture3D(noise, vec3(place.x.div(31), 0.23, place.y.div(31)), 0));
+            });
+            const lodged = smoothstep(0.6, 0.7, patch.r.add(ragged.sub(0.5).mul(0.16))).mul(wheat).toVar() as any;
+            const flowers = float(0).toVar() as any;
+            If(isFlower.greaterThan(0.5), () => {
+                flowers.assign(field.oneMinus().mul(step(0.5, texture3D(noise, vec3(place.x.div(23), 0.11, place.y.div(23)), 0).g.add(seed.w.sub(0.5).mul(0.3)))));
+            });
+            const share = mix(mix(mix(inRows.oneMinus(), float(1), isFar), step(0.5, inRows), isCorn), flowers, isFlower);
+            const cropTall = tint.w.mul(hemmed).add(windrow.mul(0.13).mul(smoothstep(1.5, 9, high).mul(0.5).oneMinus())) as any;
+            //  A field is no lawn: it stands high in one place and thin in the next.
+            const uneven = mix(mix(float(0.8), float(1.16), clump).mul(mix(float(0.88), float(1.1), ragged)), float(0.96), isFar.mul(0.6));
+            const tall = mix(mix(wildTall.mul(0.92), cropTall.mul(uneven), field), wildTall.mul(1.05).add(0.1), isFlower).mul(mix(float(0.78), float(1.22), seed.z)) as any;
+            //  The wind goes in to the funnel and round it, in gusts that run through
+            //  the crop: from 90 metres in, everything points at the storm.
+            const toStorm = vec2(stormUniforms.foot.x, stormUniforms.foot.y).sub(place) as any;
+            const far = max(length(toStorm), 1).toVar() as any;
+            const inward = toStorm.div(far) as any;
+            const round = vec2(inward.y, inward.x.negate()) as any;
+            const near90 = smoothstep(96, 24, far).toVar() as any;
+            //  Round the foot it is pressed to the dirt before it is torn out.
+            const pressed = smoothstep(37, 21, far.add(clump.sub(0.5).mul(16))).toVar() as any;
+            const above = smoothstep(1.5, 9, high) as any;
+            const height = tall.mul(stands).mul(pressed.mul(above).mul(1.4).oneMinus().max(0)).mul(share).mul(mix(float(1), float(0.5), pressed)).mul(press.z.mul(0.6).oneMinus()).mul(max(trail, swath.y).mul(0.93).oneMinus()).mul(lodged.mul(0.38).oneMinus()).mul(mix(float(1), float(1.06), isFar)) as any;
+            const gust = texture3D(noise, vec3(place.x.div(46).sub(round.x.mul(stormUniforms.seconds).mul(0.3)), stormUniforms.seconds.mul(0.05), place.y.div(46).sub(round.y.mul(stormUniforms.seconds).mul(0.3))), 0).r.toVar() as any;
+            const shiver = sin(stormUniforms.seconds.mul(15).add(seed.w.mul(40)).add(place.x)).mul(near90.mul(0.15).add(0.03));
+            const stiff = mix(float(1), float(0.74), inRows);
+            //  How far over it goes, in radians, and which way.
+            const over = mix(gust.mul(0.62).add(0.05), gust.mul(0.62).add(0.52).add(pressed.mul(0.5)), near90).add(shiver).add(max(lodged.mul(0.75), hem.mul(0.8))).mul(stiff).mul(max(windrow, swath.x).mul(0.6).oneMinus()).mul(max(windrow, isHay).mul(above).mul(0.75).oneMinus());
+            const blown = round.mul(mix(float(0.9), float(0.4), near90)).add(inward.mul(mix(float(0.5), float(0.95), near90))).mul(over);
+            const loose = vec2(cos(seed.w.mul(6.283)), sin(seed.w.mul(6.283))).mul(seed.z.mul(0.2).add(max(windrow, swath.x).mul(1.1))) as any;
+            const isFlat = clamp(length(press.xy), 0, 1);
+            const bend = mix((blown as any).add(loose), press.xy.mul(1.9).add(loose), isFlat) as any;
+            const kind = mix(mix(float(Blade.Grass), float(Blade.Seeded), step(0.42, clump.add(seed.z.sub(0.5).mul(0.7))).mul(step(0.5, tall))), mix(mix(float(Blade.Grass), float(Blade.Wheat), isWheat), float(Blade.Broad), isRows), step(0.5, field)) as any;
+            //  A card in a row crop lies along its row.
+            const turned = isRows.mul(field).greaterThan(0.5).select(lines.isAlongZ.select(0.25, 0).add(seed.w.sub(0.5).mul(0.05)).add(0.03), seed.w.mul(0.9).add(0.03));
+            const cropTint = mix(tint.xyz.mul(isWheat.mul(0.14).oneMinus()), vec3(0.36, 0.265, 0.105), max(max(windrow, isHay.mul(0.2)), swath.x.mul(0.75)));
+            const lush = mix(readWildTint(place, near.z) as any, cropTint, field) as any;
+            //  The gold sun takes green to lime: a little gray keeps it a leaf.
+            const grown = mix((vec3 as any)(dot(lush, vec3(0.32, 0.5, 0.18))), lush, 0.8) as any;
+            const vary = mix(float(1), float(0.35), isFar).mul(above.mul(0.6).oneMinus()).mul(isWheat.mul(field).mul(0.62).oneMinus());
+            const color = grown
+                .mul(mix(vec3(1), mix(vec3(0.84, 0.86, 0.82), vec3(1.1, 1.08, 1.02), smoothstep(0.35, 0.65, patch.g)), wheat))
+                .mul(readSunbreak(place) as any)
+                .mul(mix(float(1), mix(float(0.7), float(1.28), seed.z), vary))
+                .mul(mix(vec3(1), mix(vec3(1.14, 0.95, 0.74), vec3(0.86, 1.05, 1), seed.w), vary))
+                .mul(mix(vec3(1), vec3(0.62, 0.5, 0.4), hem.mul(seed.w.mul(0.5).add(0.5)))) as any;
+            //  Where it stands is kept as a step from its even place: half floats hold
+            //  a few metres to the millimetre, and a mile of land not at all.
+            const moved = place.sub(first) as any;
+            out0.assign(vec4(moved.x, moved.y, (readHeightNode(place) as any).add(windrow.mul(windrow).mul(rakedHigh * 0.8).mul(press.z.mul(0.8).oneMinus())), height));
+            //  The last holds two: whole when a car laid it flat, and how pressed it is.
+            out1.assign(vec4(bend.x, bend.y, kind.add(turned), pressed.mul(0.9).add(step(0.5, isFlat))));
+            out2.assign(vec4(color, gust.mul(near90.add(0.35))));
+        });
+        return TableOut(out0, out1, out2);
+    })() as any).toVar() as any;
+    material.fragmentNode = outputStruct(rowData.get("m0"), rowData.get("m1"), rowData.get("m2")) as never;
     material.depthTest = material.depthWrite = false;
     const quad = new QuadMesh(material);
     return {
@@ -437,8 +460,9 @@ let drawer: Renderer | undefined;
 export function createGrass(isBare: boolean) {
     const middle = uniform(new Vector2());
     const high = uniform(0);
+    const sheetActive = uniform(new Vector4(1, 1, 1, 1));
     const laid = layOut(isBare ? bareSheets : sheets);
-    const table = makeTable(laid, middle, high);
+    const table = makeTable(laid, middle, high, sheetActive);
     const drawn = laid.parts.map((part) => makeSheet(part, laid.rows, table, middle, high));
     return {
         objects: drawn.map(({ group }) => group),
@@ -461,6 +485,12 @@ export function createGrass(isBare: boolean) {
                 sheet.show(x, z, high.value);
                 isAny ||= sheet.group.children[0]?.visible ?? false;
             }
+            sheetActive.value.set(
+                drawn[0]?.group.children[0]?.visible ? 1 : 0,
+                drawn[1]?.group.children[0]?.visible ? 1 : 0,
+                drawn[2]?.group.children[0]?.visible ? 1 : 0,
+                drawn[3]?.group.children[0]?.visible ? 1 : 0,
+            );
             if (!drawer) return;
             //  Bare, the sheet the cars press is not kept: a phone's card would carry it to and fro each picture.
             if (!isBare) drawTracks(drawer);
