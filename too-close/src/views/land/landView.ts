@@ -1,5 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshLambertNodeMaterial, MeshStandardNodeMaterial, Vector2, type PerspectiveCamera } from "three/webgpu";
-import { abs, cameraPosition, clamp, cos, dFdx, dFdy, dot, float, floor, Fn, fract, If, length, max, min, mix, normalize, positionLocal, positionWorld, pow, reflect, sin, smoothstep, step, texture3D, transformNormalToView, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { abs, cameraPosition, clamp, cos, dFdx, dFdy, dot, float, floor, Fn, fract, If, length, max, min, mix, normalize, positionLocal, positionWorld, pow, reflect, sin, smoothstep, step, struct, texture3D, transformNormalToView, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
 import { patternSpan } from "../../world/fields";
 import { roadHalf, roadSpacing } from "../../world/land";
 import { withAir, withPlainAir } from "../air";
@@ -7,12 +7,12 @@ import { readReflectedSky } from "../sky";
 import { stormUniforms } from "../storm/atmosphere";
 import { readStormNoise } from "../storm/noise";
 import { readStroke, ringUniforms } from "../storm/ring";
-import { readNear, readNear0, readTint, readTintGrad, readWay } from "./fieldMap";
+import { readNear, readTint, readWay } from "./fieldMap";
 import { isInSight, lookFrom } from "./seen";
 import { readGroundNormal, readHeightNode, readRoadOff } from "./heightNodes";
 import { readScar } from "./scar";
 import { readFurrowWhere, readHeave } from "./soil";
-import { Ground, readGroundDetailGrad, readGroundScan, readGroundScanGrad } from "./scans";
+import { Ground, readGroundDetail, readGroundScan } from "./scans";
 import { readTracks } from "./tracks";
 
 const hash = /*@__PURE__*/ Fn(([p]: [any]) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
@@ -72,13 +72,13 @@ function closing(inner: number, size: number, outer: number, count: number) {
     return lines;
 }
 
-function makeGrid(lines: readonly number[]) {
+function makeGrid(xs: readonly number[], zs: readonly number[] = xs) {
     const geometry = new BufferGeometry();
     const at: number[] = [];
     const index: number[] = [];
-    for (const z of lines) for (const x of lines) at.push(x, 0, z);
-    const across = lines.length;
-    for (let row = 0; row < across - 1; row++)
+    for (const z of zs) for (const x of xs) at.push(x, 0, z);
+    const across = xs.length;
+    for (let row = 0; row < zs.length - 1; row++)
         for (let column = 0; column < across - 1; column++) {
             const a = row * across + column;
             index.push(a, a + across, a + 1, a + 1, a + across, a + across + 1);
@@ -278,7 +278,7 @@ export function createLand(isBare: boolean) {
         const sunward = Fn(() => {
             const res = near.toVar() as any;
             If(near.x.lessThan(8.4).or(way.w.greaterThan(30)).or(abs(near.x).lessThan(4.5)), () => {
-                res.assign(readNear0(p.add(sunFlat.mul(3))));
+                res.assign(readNear(p.add(sunFlat.mul(3)), { lod: 0 }));
             });
             return res;
         })();
@@ -292,27 +292,29 @@ export function createLand(isBare: boolean) {
         const field = smoothstep(-0.3, 0.45, near.x.add(grit.r.sub(0.5).mul(1.6)).add(readStray(fine.r))).toVar() as any;
 
         //  The scans, near and at a second size so no tile shows.
-        //  Strictly inside asphalt, field land/detail is fully overwritten by surface/tarDetail.
-        const notInteriorRoad = road.greaterThan(roadHalf - 0.6);
+        //  Conservative inset (0.55 + 0.5 + 0.275 + 0.2 + 0.03 = 1.555m) guarantees paved === 1
+        //  even at maximally crumbled/bitten road edges so broken ground keeps its full detail.
+        const notInteriorRoad = road.greaterThan(roadHalf - 1.56);
         const layer = field.greaterThan(0.5).select(byCrop(crop, [Ground.Turf, Ground.Straw, Ground.Soil, Ground.Soil, Ground.Straw, Ground.Straw]), float(Ground.Turf)) as any;
         const turned = vec2(p.x.mul(0.8).add(p.y.mul(0.6)), p.y.mul(0.8).sub(p.x.mul(0.6)));
         const turnedDx = vec2(dpx.x.mul(0.8).add(dpx.y.mul(0.6)), dpx.y.mul(0.8).sub(dpx.x.mul(0.6))).toVar() as any;
         const turnedDy = vec2(dpy.x.mul(0.8).add(dpy.y.mul(0.6)), dpy.y.mul(0.8).sub(dpy.x.mul(0.6))).toVar() as any;
-        const scan = Fn(() => {
-            const res = vec3(1).toVar() as any;
+        const RoadOffOut = struct({ scan: "vec3", detail: "vec3", tops: "float" });
+        const fieldSamples = (Fn(() => {
+            const s = vec3(1).toVar() as any;
+            const d = vec3(0, 0, 0.5).toVar() as any;
+            const t = float(0).toVar() as any;
             If(notInteriorRoad, () => {
-                const wideScan = readGroundScanGrad(turned.div(11.3), layer, turnedDx.div(11.3), turnedDy.div(11.3)).mul(0.6).add(0.4) as any;
-                res.assign(isClose ? (readGroundScanGrad(p.div(2.3), layer, dpx.div(2.3), dpy.div(2.3)) as any).mul(wideScan) : wideScan);
+                const wideScan = readGroundScan(turned.div(11.3), layer, turnedDx.div(11.3), turnedDy.div(11.3)).mul(0.6).add(0.4) as any;
+                s.assign(isClose ? (readGroundScan(p.div(2.3), layer, dpx.div(2.3), dpy.div(2.3)) as any).mul(wideScan) : wideScan);
+                if (isClose) d.assign(readGroundDetail(p.div(2.3), layer, dpx.div(2.3), dpy.div(2.3)));
+                t.assign(fine.r.sub(texture3D(noise, vec3(p.x.add(sunFlat.x.mul(0.5)).div(7.3), 0.2, p.y.add(sunFlat.y.mul(0.5)).div(7.3)), 0).r));
             });
-            return res;
-        })() as any;
-        const detail = (!isClose ? vec3(0, 0, 0.5) : Fn(() => {
-            const res = vec3(0, 0, 0.5).toVar() as any;
-            If(notInteriorRoad, () => {
-                res.assign(readGroundDetailGrad(p.div(2.3), layer, dpx.div(2.3), dpy.div(2.3)));
-            });
-            return res;
-        })()).toVar() as any;
+            return RoadOffOut(s, d, t);
+        })() as any).toVar() as any;
+        const scan = fieldSamples.get("scan") as any;
+        const detail = fieldSamples.get("detail") as any;
+        const tops = fieldSamples.get("tops") as any;
         const close = smoothstep(240, 25, far).toVar() as any;
         const grain = mix(vec3(1), scan, close.mul(0.6).add(0.4)) as any;
 
@@ -389,38 +391,25 @@ export function createLand(isBare: boolean) {
         grown = mix(grown, vec3(0.15, 0.115, 0.07), trail.mul(0.7));
         grown = grown.mul(mix(vec3(1.08, 1.03, 1), vec3(0.72, 0.82, 0.78), damp)).mul(combed.add(1)).mul(wheel.mul(0.55).oneMinus());
         //  The broken sheen of a standing crop from above.
-        const tops = Fn(() => {
-            const res = float(0).toVar() as any;
-            If(notInteriorRoad, () => {
-                res.assign(fine.r.sub(texture3D(noise, vec3(p.x.add(sunFlat.x.mul(0.5)).div(7.3), 0.2, p.y.add(sunFlat.y.mul(0.5)).div(7.3)), 0).r));
-            });
-            return res;
-        })();
         const near01 = smoothstep(380, 50, far).mul(0.75).add(0.25);
         grown = grown.mul(tops.mul(near01).mul(1.5).mul(isPasture.mul(0.22).add(isWheat.mul(0.7)).add(0.12)).add(1));
-        const wild = Fn(() => {
-            const res = vec3(0).toVar() as any;
+        const BorderOut = struct({ wild: "vec3", sunTint: "vec4" });
+        const borderSamples = (Fn(() => {
+            const w = vec3(0).toVar() as any;
+            const st = vec4(0).toVar() as any;
             If(field.lessThan(0.995), () => {
-                const driftW = texture3D(noise, vec3(p.x.div(58), 0.22, p.y.div(58)), 0).r;
-                const raggedW = texture3D(noise, vec3(p.x.div(9), 0.81, p.y.div(9)), 0).r;
-                const goldW = smoothstep(0.3, 0.62, driftW.mul(0.6).add(raggedW.mul(0.4)));
-                const dryW = mix(vec3(0.074, 0.076, 0.032), vec3(0.2, 0.156, 0.075), goldW);
-                res.assign(mix(vec3(0.042, 0.058, 0.021), dryW, smoothstep(3, 15, near.z.add(raggedW.mul(5)))).mul(tops.mul(near01).mul(1.1).add(1)));
+                w.assign((readWildTint(p, near.z) as any).mul(tops.mul(near01).mul(1.1).add(1)));
+                st.assign(readTint(p.add(sunFlat.mul(3)), { dx: dpx.div(patternSpan), dy: dpy.div(patternSpan) }));
             });
-            return res;
-        })();
+            return BorderOut(w, st);
+        })() as any).toVar() as any;
+        const wild = borderSamples.get("wild") as any;
+        const sunTint = borderSamples.get("sunTint") as any;
         let land: any = mix(wild, grown, field).mul(grain);
         //  Nobody mows a border: from afar it is a dark weedy line.
         land = land.mul(mix(vec3(1), vec3(0.5, 0.53, 0.44), smoothstep(3.4, 0.6, abs(near.x.add(1.2).add(fine.r.sub(0.5).mul(3)))).mul(afar).mul(0.8)));
         //  A tall crop's edge throws its shade over the border, and shines where
         //  the sun meets it.
-        const sunTint = Fn(() => {
-            const res = vec4(0).toVar() as any;
-            If(field.lessThan(0.995), () => {
-                res.assign(readTintGrad(p.add(sunFlat.mul(3)), dpx.div(patternSpan), dpy.div(patternSpan)));
-            });
-            return res;
-        })();
         const shade = smoothstep(-0.4, 1.6, sunward.x).mul(field.oneMinus()).mul(smoothstep(0.2, 0.9, sunTint.w));
         const brow = smoothstep(0.4, -0.6, sunward.x).mul(field).mul(smoothstep(0.2, 0.9, tint.w));
         land = land.mul(shade.mul(0.5).oneMinus()).mul(brow.mul(0.4).add(1));
@@ -440,8 +429,8 @@ export function createLand(isBare: boolean) {
         const nearRoad = road.lessThan(roadHalf + 3.5);
         const loose = !isClose ? vec3(1) : Fn(() => {
             const res = vec3(1).toVar() as any;
-            If(isLane.greaterThan(0.005).or(yard.greaterThan(0.005)).or(bank.greaterThan(0.005)).or(shoulder.greaterThan(0.005)).or(nearRoad), () => {
-                res.assign(readGroundScanGrad(p.div(2.6), float(Ground.Gravel), dpx.div(2.6), dpy.div(2.6)));
+            If(isLane.greaterThan(0.005).or(yard.greaterThan(0.005)).or(bank.greaterThan(0.005)).or(nearRoad), () => {
+                res.assign(readGroundScan(p.div(2.6), float(Ground.Gravel), dpx.div(2.6), dpy.div(2.6)));
             });
             return res;
         })();
@@ -463,20 +452,20 @@ export function createLand(isBare: boolean) {
         const hem = smoothstep(0.02, 0.3, scarred.add(fine.g.sub(0.5).mul(0.3)).add(grit.g.sub(0.5).mul(0.16))).mul(step(0.01, scarred)).mul(scar.oneMinus()) as any;
         const tracks = readTracks(p) as any;
         const mudMask = scar.greaterThan(0.005).or(pressed.greaterThan(0.005)).or(hem.greaterThan(0.005)).or(tracks.greaterThan(0.005));
-        const mud = !isClose ? vec3(1) : Fn(() => {
-            const res = vec3(1).toVar() as any;
-            If(mudMask, () => {
-                res.assign(mix(vec3(1), readGroundScanGrad(p.div(3.4), float(Ground.Mud), dpx.div(3.4), dpy.div(3.4)), 0.42));
-            });
-            return res;
-        })();
-        const mudDetail = (!isClose ? vec3(0, 0, 0.5) : Fn(() => {
-            const res = vec3(0, 0, 0.5).toVar() as any;
-            If(mudMask, () => {
-                res.assign(readGroundDetailGrad(p.div(3.4), float(Ground.Mud), dpx.div(3.4), dpy.div(3.4)));
-            });
-            return res;
-        })()).toVar() as any;
+        const MudOut = struct({ mud: "vec3", detail: "vec3" });
+        const mudSamples = !isClose
+            ? undefined
+            : (Fn(() => {
+                const m = vec3(1).toVar() as any;
+                const md = vec3(0, 0, 0.5).toVar() as any;
+                If(mudMask, () => {
+                    m.assign(mix(vec3(1), readGroundScan(p.div(3.4), float(Ground.Mud), dpx.div(3.4), dpy.div(3.4)), 0.42));
+                    md.assign(readGroundDetail(p.div(3.4), float(Ground.Mud), dpx.div(3.4), dpy.div(3.4)));
+                });
+                return MudOut(m, md);
+            })() as any).toVar() as any;
+        const mud = mudSamples ? (mudSamples.get("mud") as any) : vec3(1);
+        const mudDetail = mudSamples ? (mudSamples.get("detail") as any) : vec3(0, 0, 0.5);
         //  Damp and dark in the low of it, dry crumb on the crests.
         const crumb = mix(vec3(0.082, 0.056, 0.038), vec3(0.108, 0.076, 0.052), broad) as any;
         const churned = mix(vec3(0.05, 0.034, 0.0235), crumb, smoothstep(0.12, 0.8, isHigh.add(mudDetail.z.sub(0.5).mul(0.16)))).mul(mud) as any;
@@ -498,21 +487,19 @@ export function createLand(isBare: boolean) {
         const run = isRoadZ.select(p.y, p.x) as any;
         const signed = isRoadZ.select(p.x, p.y) as any;
         const crossing = smoothstep(roadHalf + 3, roadHalf + 2, max(off.x, off.y)) as any;
-        const crumble = Fn(() => {
-            const res = float(0).toVar() as any;
+        const EdgeOut = struct({ crumble: "float", bite: "float" });
+        const edgeSamples = (Fn(() => {
+            const cr = float(0).toVar() as any;
+            const bt = float(0).toVar() as any;
             If(nearRoad, () => {
-                res.assign(smoothstep(0.42, 0.7, texture3D(noise, vec3(run.div(17), 0.71, side.div(40)), 0).r));
+                cr.assign(smoothstep(0.42, 0.7, texture3D(noise, vec3(run.div(17), 0.71, side.div(40)), 0).r));
+                //  Long shallow bites where trucks have run off it: short ones are teeth.
+                if (isClose) bt.assign(smoothstep(0.45, 0.85, texture3D(noise, vec3(run.div(15), 0.19, signed.div(23)), 0).r).mul(0.5));
             });
-            return res;
-        })();
-        //  Long shallow bites where trucks have run off it: short ones are teeth.
-        const bite = !isClose ? float(0) : Fn(() => {
-            const res = float(0).toVar() as any;
-            If(nearRoad, () => {
-                res.assign(smoothstep(0.45, 0.85, texture3D(noise, vec3(run.div(15), 0.19, signed.div(23)), 0).r).mul(0.5));
-            });
-            return res;
-        })();
+            return EdgeOut(cr, bt);
+        })() as any).toVar() as any;
+        const crumble = edgeSamples.get("crumble") as any;
+        const bite = edgeSamples.get("bite") as any;
         const pastEdge = road.sub(roadHalf).add(crumble.mul(0.55)).add(bite).add(grit.r.sub(0.5).mul(0.55)).add(fine.r.sub(0.5).mul(0.4)).toVar() as any;
         const paved = smoothstep(0.06, -0.03, pastEdge).toVar() as any;
         if (isClose) {
@@ -523,49 +510,44 @@ export function createLand(isBare: boolean) {
             land = land.mul(underLip.mul(0.62).oneMinus());
             land = mix(land, vec3(0.034, 0.034, 0.036), pieces.mul(0.85));
         }
+        const tyre = max(smoothstep(0.62, 0.1, abs(side.sub(1.55))), smoothstep(0.62, 0.1, abs(side.sub(3.55)))).mul(crossing.oneMinus()) as any;
         const tarUv = vec2(signed.div(3.9), run.div(3.9));
         const tarDx = dFdx(tarUv).toVar() as any;
         const tarDy = dFdy(tarUv).toVar() as any;
-        const tarScan = !isClose ? vec3(1) : Fn(() => {
-            const res = vec3(1).toVar() as any;
+        const RoadOut = struct({ tarScan: "vec3", tarDetail: "vec3", seal: "float", crazed: "float", lie: "float" });
+        const roadSamples = (Fn(() => {
+            const ts = vec3(1).toVar() as any;
+            const td = vec3(0, 0, 0.5).toVar() as any;
+            const sl = float(0).toVar() as any;
+            const cz = float(0).toVar() as any;
+            const li = float(0).toVar() as any;
             If(nearRoad, () => {
-                res.assign(readGroundScanGrad(tarUv, float(Ground.Asphalt), tarDx, tarDy));
+                if (isClose) {
+                    ts.assign(readGroundScan(tarUv, float(Ground.Asphalt), tarDx, tarDy));
+                    td.assign(readGroundDetail(tarUv, float(Ground.Asphalt), tarDx, tarDy));
+                    const vein = texture3D(noise, vec3(p.x.div(13), 0.52, p.y.div(13)), 0).a;
+                    sl.assign(smoothstep(0.013, 0.006, abs(vein.sub(0.5).add(grit.r.sub(0.5).mul(0.02)))).mul(smoothstep(0.42, 0.56, broad)).mul(smoothstep(90, 40, far)));
+                    //  Crazed and gray toward its edge, the stone showing where it broke.
+                    cz.assign(smoothstep(0.03, 0.012, abs(texture3D(noise, vec3(p.x.div(2.9), 0.34, p.y.div(2.9)), 0).a.sub(0.5))).mul(smoothstep(-1.3, -0.25, pastEdge)).mul(smoothstep(45, 15, far)));
+                }
+                li.assign(texture3D(noise, vec3(signed.div(4.2), 0.37, run.div(46)), 0).r.mul(0.84).add(broad.mul(0.08)).add(fine.r.mul(0.08)).add(tyre.mul(0.075)).sub(td.z.sub(0.5).mul(0.05)));
             });
-            return res;
-        })();
-        const tarDetail = (!isClose ? vec3(0, 0, 0.5) : Fn(() => {
-            const res = vec3(0, 0, 0.5).toVar() as any;
-            If(nearRoad, () => {
-                res.assign(readGroundDetailGrad(tarUv, float(Ground.Asphalt), tarDx, tarDy));
-            });
-            return res;
-        })()).toVar() as any;
-        const tyre = max(smoothstep(0.62, 0.1, abs(side.sub(1.55))), smoothstep(0.62, 0.1, abs(side.sub(3.55)))).mul(crossing.oneMinus()) as any;
+            return RoadOut(ts, td, sl, cz, li);
+        })() as any).toVar() as any;
+        const tarScan = roadSamples.get("tarScan") as any;
+        const tarDetail = roadSamples.get("tarDetail") as any;
+        const seal = roadSamples.get("seal") as any;
+        const crazed = roadSamples.get("crazed") as any;
+        const lie = roadSamples.get("lie") as any;
         const strip = floor(run.div(7.5));
         const patch = step(0.8, hash(vec2(strip, floor(signed.div(roadSpacing / 2).add(0.25))))).mul(step(0.3, hash(vec2(strip, step(0, signed.sub(floor(signed.div(roadSpacing).add(0.5)).mul(roadSpacing)))))));
         const inStrip = fract(run.div(7.5));
         const seam = smoothstep(0.016, 0.006, min(inStrip, inStrip.oneMinus())).mul(patch);
-        const seal = !isClose ? float(0) : Fn(() => {
-            const res = float(0).toVar() as any;
-            If(nearRoad, () => {
-                const vein = texture3D(noise, vec3(p.x.div(13), 0.52, p.y.div(13)), 0).a;
-                res.assign(smoothstep(0.013, 0.006, abs(vein.sub(0.5).add(grit.r.sub(0.5).mul(0.02)))).mul(smoothstep(0.42, 0.56, broad)).mul(smoothstep(90, 40, far)));
-            });
-            return res;
-        })();
         const tar = mix(vec3(0.026, 0.028, 0.031), vec3(0.046, 0.047, 0.05), broad.mul(0.5).add(fine.r.mul(0.5)))
             .mul(tarScan)
             .mul(tyre.mul(0.2).oneMinus())
             .mul(mix(float(1), float(0.56), patch))
             .mul(max(seal, seam).mul(0.75).oneMinus());
-        //  Crazed and gray toward its edge, the stone showing where it broke.
-        const crazed = !isClose ? float(0) : Fn(() => {
-            const res = float(0).toVar() as any;
-            If(nearRoad, () => {
-                res.assign(smoothstep(0.03, 0.012, abs(texture3D(noise, vec3(p.x.div(2.9), 0.34, p.y.div(2.9)), 0).a.sub(0.5))).mul(smoothstep(-1.3, -0.25, pastEdge)).mul(smoothstep(45, 15, far)));
-            });
-            return res;
-        })();
         const chipped = smoothstep(-0.2, -0.04, pastEdge) as any;
         const worn = smoothstep(0.2, 0.52, fine.g.mul(0.45).add(grit.r.mul(0.35)).add(tarDetail.z.mul(0.25)));
         const isLine = crossing.oneMinus();
@@ -579,13 +561,6 @@ export function createLand(isBare: boolean) {
         const color = (mix(land, surface, paved) as any).mul(sunbreak) as any;
 
         //  Water: long pools in the wheel lines, broader ones across a lane.
-        const lie = Fn(() => {
-            const res = float(0).toVar() as any;
-            If(nearRoad, () => {
-                res.assign(texture3D(noise, vec3(signed.div(4.2), 0.37, run.div(46)), 0).r.mul(0.84).add(broad.mul(0.08)).add(fine.r.mul(0.08)).add(tyre.mul(0.075)).sub(tarDetail.z.sub(0.5).mul(0.05)));
-            });
-            return res;
-        })();
         const pool = smoothstep(0.655, 0.677, lie) as any;
         //  A finger deep at its rim, where the tar shows through it.
         const depth = mix(float(1), smoothstep(0.652, 0.745, lie).mul(0.62).add(0.38), paved) as any;
@@ -639,7 +614,7 @@ export function createLand(isBare: boolean) {
         else withAir(material);
         return material;
     };
-    const quadsByLevel: { mesh: Mesh; qx: number; qz: number; half: number }[][] = [];
+    const meshesByLevel: { mesh: Mesh; qx?: number; qz?: number; half?: number }[][] = [];
     nested.forEach((sheet, level) => {
         const material = isBare ? paintBare(sheet, nested[level - 1]?.reach ?? 0, middles[level], middles[level - 1] ?? middles[0]) : paint(level, level === 0);
         materials.push(material as MeshStandardNodeMaterial);
@@ -648,22 +623,10 @@ export function createLand(isBare: boolean) {
             const mid = Math.floor(sheet.lines.length / 2);
             const halves = [sheet.lines.slice(0, mid + 1), sheet.lines.slice(mid)] as const;
             const order = level + 10;
-            const levelQuads: { mesh: Mesh; qx: number; qz: number; half: number }[] = [];
+            const levelQuads: { mesh: Mesh; qx?: number; qz?: number; half?: number }[] = [];
             for (const [qi, xs] of halves.entries())
                 for (const [qj, zs] of halves.entries()) {
-                    const g = new BufferGeometry();
-                    const at: number[] = [];
-                    const idx: number[] = [];
-                    for (const z of zs) for (const x of xs) at.push(x, 0, z);
-                    const across = xs.length;
-                    for (let row = 0; row < zs.length - 1; row++)
-                        for (let col = 0; col < across - 1; col++) {
-                            const a = row * across + col;
-                            idx.push(a, a + across, a + 1, a + 1, a + across, a + across + 1);
-                        }
-                    g.setAttribute("position", new Float32BufferAttribute(at, 3));
-                    g.setIndex(idx);
-                    const qm = new Mesh(g, material);
+                    const qm = new Mesh(makeGrid(xs, zs), material);
                     qm.receiveShadow = true;
                     qm.frustumCulled = false;
                     //  Draw land after cars, props, and grass so hardware Early-Z rejects occluded land fragments.
@@ -676,8 +639,7 @@ export function createLand(isBare: boolean) {
                         half: sheet.reach * 0.5 * 1.42 + 12,
                     });
                 }
-            quadsByLevel[level] = levelQuads;
-            meshes.push(levelQuads[0]!.mesh);
+            meshesByLevel[level] = levelQuads;
             return;
         }
         const mesh = new Mesh(makeGrid(sheet.lines), material);
@@ -685,7 +647,7 @@ export function createLand(isBare: boolean) {
         mesh.frustumCulled = false;
         mesh.renderOrder = level + 50;
         group.add(mesh);
-        meshes.push(mesh);
+        meshesByLevel[level] = [{ mesh }];
     });
     const fine = materials[0];
     let plain: MeshStandardNodeMaterial | undefined;
@@ -696,36 +658,25 @@ export function createLand(isBare: boolean) {
             if (!fine || isBare) return;
             if (!isFine && !plain) materials.push((plain = paint(0, false)));
             const target = isFine ? fine : (plain ?? fine);
-            const firstQuads = quadsByLevel[0];
-            if (firstQuads?.length) for (const q of firstQuads) q.mesh.material = target;
-            else if (meshes[0]) meshes[0].material = target;
+            for (const entry of meshesByLevel[0] ?? []) entry.mesh.material = target;
         },
         update(camera: PerspectiveCamera) {
             lookFrom(camera);
             //  Each moves in steps of its own, so no corner of it swims.
-            meshes.forEach((mesh, level) => {
+            meshesByLevel.forEach((entries, level) => {
                 const stride = nested[level]?.stride ?? 30;
                 const x = Math.round(camera.position.x / stride) * stride;
                 const z = Math.round(camera.position.z / stride) * stride;
                 middles[level]?.value.set(x, z);
-                const levelQuads = quadsByLevel[level];
-                if (levelQuads?.length) {
-                    for (const q of levelQuads) {
-                        q.mesh.position.set(x, 0, z);
-                        q.mesh.visible = isInSight(x + q.qx, 0, z + q.qz, q.half);
-                    }
-                    return;
+                for (const entry of entries) {
+                    entry.mesh.position.set(x, 0, z);
+                    if (entry.half !== undefined) entry.mesh.visible = isInSight(x + (entry.qx ?? 0), 0, z + (entry.qz ?? 0), entry.half);
                 }
-                mesh.position.set(x, 0, z);
             });
         },
         dispose() {
             for (const material of materials) material.dispose();
-            for (const [level, mesh] of meshes.entries()) {
-                const levelQuads = quadsByLevel[level];
-                if (levelQuads?.length) for (const q of levelQuads) q.mesh.geometry.dispose();
-                else mesh.geometry.dispose();
-            }
+            for (const entries of meshesByLevel) for (const entry of entries) entry.mesh.geometry.dispose();
         },
     };
 }

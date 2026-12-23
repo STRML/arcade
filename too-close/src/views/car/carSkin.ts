@@ -40,7 +40,7 @@ import {
 } from "three/tsl";
 import { Vector2, Vector3 } from "three/webgpu";
 import { axleFront, axleRear, tireRadius } from "./carShape";
-import { readGloss, readMirror, readMirrorSoft } from "./mirror";
+import { readGloss, readMirror } from "./mirror";
 import { cornerGoes, lampGoes, readBent, readCreases, readCrushed, readFolds, readRow, readSeen, Row, sideGoes, slotNode, turnBy } from "./carData";
 import { readBoostLight } from "../effects/boost";
 import { readGrindLight } from "../effects/grind";
@@ -290,7 +290,7 @@ export function makeSkin(sheets: SkinSheets, neck: Any, foot: Any, fit: Fit) {
     material.emissiveNode = readMirror(reflect(eyeWay, world), broad.g.mul(0.12).add(chalk.mul(0.25)).add(isHurt.mul(into.min(0.6)).mul(0.7))).mul(coat).mul(shut).mul(tone.a.mul(0.85).add(0.15))
         //  Out of the sun a panel takes the light of the sky it faces: cold
         //  on one flank, warm on the other.
-        .add(color.mul(readMirrorSoft(normalize(world.add(vec3(0, 0.22, 0))), float(0.8))).mul(tone.a).mul(shut).mul(0.7))
+        .add(color.mul(readMirror(normalize(world.add(vec3(0, 0.22, 0))), float(0.8), true)).mul(tone.a).mul(shut).mul(0.7))
         //  In the storm's shade the light is all one blue-gray, and paints
         //  sink into it. Clean paint keeps a little of its own color there.
         .add(color.mul(row.rgb).mul(dull.oneMinus().max(0)).mul(tone.a).mul(lum.mul(-0.75).add(1)).mul(aloft.mul(2.2).add(1)).mul(ownLight))
@@ -413,7 +413,7 @@ export function makeParts(sheets: SkinSheets, neck: Any, foot: Any, fit: Fit) {
     const window = Fn(() => {
         const res = vec3(0).toVar() as Any;
         If(isPerson, () => {
-            res.assign(readMirrorSoft(normalize(world.add(vec3(0, 0.35, 0))), float(0.9)).mul(1.1).add(vec3(0.05, 0.056, 0.064)));
+            res.assign(readMirror(normalize(world.add(vec3(0, 0.35, 0))), float(0.9), true).mul(1.1).add(vec3(0.05, 0.056, 0.064)));
         });
         return res;
     })();
@@ -424,7 +424,7 @@ export function makeParts(sheets: SkinSheets, neck: Any, foot: Any, fit: Fit) {
     const bellyGlow = Fn(() => {
         const res = vec3(0).toVar() as Any;
         If(belly.greaterThan(0.005), () => {
-            res.assign(color.add(0.012).mul(readMirrorSoft(world, float(0.9)).add(vec3(0.16, 0.13, 0.1))).mul(belly).mul(mix(0.7, 2.5, smoothstep(0.2, 0.8, grime.g))));
+            res.assign(color.add(0.012).mul(readMirror(world, float(0.9), true).add(vec3(0.16, 0.13, 0.1))).mul(belly).mul(mix(0.7, 2.5, smoothstep(0.2, 0.8, grime.g))));
         });
         return res;
     })();

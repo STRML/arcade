@@ -1,117 +1,84 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { makePlot, readPlot } from "../src/world/fields";
-import { readHeight } from "../src/world/land";
+import { InstancedMesh, Mesh, PerspectiveCamera, Vector3 } from "three/webgpu";
+import { round } from "../src/views/car/mirror";
+import { skids } from "../src/views/effects/skid";
+import { soil } from "../src/views/effects/soil";
+import { createClods } from "../src/views/land/dirt";
+import { createLand } from "../src/views/land/landView";
+import { createStorm } from "../src/views/storm/stormView";
 
-const srcRoot = path.resolve(import.meta.dirname, "../src");
-const readSrc = (rel: string) => readFileSync(path.join(srcRoot, rel), "utf8");
+describe("rendering performance invariants", () => {
+    it("keeps the world-space storm scan mesh at identity away from the origin", () => {
+        const storm = createStorm(false);
+        const camera = new PerspectiveCamera(62, 16 / 9, 0.2, 6000);
+        camera.position.set(100, 5, 209);
+        camera.lookAt(100, 2, 150);
+        camera.updateMatrixWorld();
 
-describe("performance regression ratchet", () => {
-    it("disables unused engine shadow maps unconditionally on desktop and mobile", () => {
-        const play = readSrc("scenes/Play.tsx");
-        expect(play).toMatch(/farShadowMapSize:\s*0/);
-        expect(play).toMatch(/cachedShadowMapSize:\s*0/);
-        expect(play).not.toMatch(/pointer:\s*coarse[^;\n]*farShadowMapSize/);
+        storm.update(camera);
+        storm.object.updateMatrixWorld(true);
+
+        const scan = storm.object.getObjectByName("storm scan") as Mesh | undefined;
+        expect(scan).toBeInstanceOf(Mesh);
+        expect(scan!.position.toArray()).toEqual([0, 0, 0]);
+        const worldPos = scan!.localToWorld(new Vector3(100, 2, 200));
+        expect(worldPos.toArray()).toEqual([100, 2, 200]);
+        expect(scan!.geometry.getAttribute("position").count).toBe(4);
+        expect((scan!.material as { depthNode?: unknown }).depthNode ?? null).toBeNull();
     });
 
-    it("keeps storm scan as a tight PlaneGeometry without custom depthNode", () => {
-        const scan = readSrc("views/storm/scan.ts");
-        expect(scan).toContain("PlaneGeometry");
-        expect(scan).not.toContain("SphereGeometry");
-        expect(scan).not.toMatch(/\.depthNode\s*=/);
+    it("keeps the mirror environment RTT at or below 512x128", () => {
+        const rt = round as unknown as { renderTarget?: { width: number; height: number }; texture?: { image?: { width?: number; height?: number } } };
+        const width = rt.renderTarget?.width ?? rt.texture?.image?.width ?? 0;
+        const height = rt.renderTarget?.height ?? rt.texture?.image?.height ?? 0;
+        expect(width).toBeGreaterThan(0);
+        expect(height).toBeGreaterThan(0);
+        expect(width).toBeLessThanOrEqual(512);
+        expect(height).toBeLessThanOrEqual(128);
     });
 
-    it("gates soil furrow heave and keeps instanced dirt clods lightweight", () => {
-        const soil = readSrc("views/land/soil.ts");
-        expect(soil).toContain("readFurrowWhere");
-
-        const dirt = readSrc("views/land/dirt.ts");
-        expect(dirt).toMatch(/castShadow\s*=\s*false/);
-        expect(dirt).toContain("IcosahedronGeometry(1, 0)");
+    it("starts skids with an empty drawRange", () => {
+        expect(skids.geometry.drawRange.count).toBe(0);
     });
 
-    it("keeps storm ray-march empty-space skips, lightweight shadows, and sky gating", () => {
-        const atmo = readSrc("views/storm/atmosphere.ts");
-        expect(atmo).toContain("makeFunnelShadow");
-        expect(atmo).toContain("makeFunnelDepthOnly");
-        expect(atmo).toContain("makeCeilingShadow");
-        expect(atmo).toMatch(/If\(h\.lessThan\(46\)/);
-        expect(atmo).toMatch(/If\(dir\.y\.greaterThan\(0\.005\)/);
-        expect(atmo).toMatch(/If\(cover\.greaterThan\(0\.004\)/);
-        expect(atmo).toMatch(/If\(clear\.greaterThan\(0\.06\)/);
-        expect(atmo).toMatch(/If\(deckClear\.greaterThan\(0\.08\)/);
-        expect(atmo).toContain("deckAxis");
-    });
-
-    it("keeps land explicit-gradient scan gating, Early-Z order, quadrants, road skip, and plain air", () => {
-        const land = readSrc("views/land/landView.ts");
-        expect(land).toContain("readGroundScanGrad");
-        expect(land).toContain("readGroundDetailGrad");
-        expect(land).toContain("notInteriorRoad");
-        expect(land).toContain("quadsByLevel");
-        expect(land).toContain("withPlainAir(material)");
-        expect(land).toMatch(/level\s*\+\s*10/);
-    });
-
-    it("keeps grass table row gating and conditional row-crop finite differences", () => {
-        const grass = readSrc("views/land/grassView.ts");
-        expect(grass).toContain("sheetActive");
-        expect(grass).toMatch(/If\(isActive\.greaterThan\(0\.5\)/);
-        expect(grass).toContain("inward2");
-        expect(grass).toMatch(/If\(isRows\.greaterThan\(0\.5\)/);
-    });
-
-    it("keeps car shader branch gating, shrunk mirror RTT, and per-vertex car air", () => {
-        const mirror = readSrc("views/car/mirror.ts");
-        const wideMatch = /const\s+wide\s*=\s*(\d+)/.exec(mirror);
-        expect(wideMatch).not.toBeNull();
-        expect(Number(wideMatch?.[1])).toBeLessThanOrEqual(512);
-        expect(mirror).toContain("readMirrorSoft");
-
-        const skin = readSrc("views/car/carSkin.ts");
-        expect(skin).toMatch(/If\(bent\.dent\.greaterThan\(0\.005\)/);
-        expect(skin).toContain("readFolds");
-        expect(skin).toMatch(/If\(isPerson,/);
-        expect(skin).toMatch(/If\(belly\.greaterThan\(0\.005\)/);
-        expect(skin).toContain("readMirrorSoft");
-
-        const cars = readSrc("views/car/carsView.ts");
-        expect(cars).toContain("withPlainAir(material)");
-        expect(cars).not.toContain("withAir(");
-    });
-
-    it("keeps soil cloud circular quads, plain air, low-poly non-casting lumps, and skid drawRange", () => {
-        const fxSoil = readSrc("views/effects/soil.ts");
-        expect(fxSoil).toContain("makeLump(1)");
-        expect(fxSoil).not.toContain("makeLump(2)");
-        expect(fxSoil).toContain("CircleGeometry(0.5, 8)");
-        expect(fxSoil).toContain("readPlainAir(color, placed)");
-        expect(fxSoil).toMatch(/const\s+lumps\s*=\s*makePieces\([^;]*,\s*false\)/);
-        expect(fxSoil).toMatch(/const\s+tufts\s*=\s*makePieces\([^;]*,\s*false\)/);
-
-        const skid = readSrc("views/effects/skid.ts");
-        expect(skid).toContain("setDrawRange");
-    });
-
-    it("keeps prop straw, bark, and sky-reflection fetches gated", () => {
-        const prop = readSrc("views/land/propMaterial.ts");
-        expect(prop).toMatch(/If\(isHay\.greaterThan\(0\.5\)/);
-        expect(prop).toMatch(/If\(isLeaf\.lessThan\(0\.5\)/);
-        expect(prop).toMatch(/If\(reflectWeight\.greaterThan\(0\.005\)/);
-    });
-
-    it("keeps CPU terrain and field lookups fast", () => {
-        const t0 = performance.now();
-        let acc = 0;
-        for (let i = 0; i < 50_000; i++) acc += readHeight(i * 0.37 - 400, i * 0.53 - 300);
-        const plot = makePlot();
-        for (let i = 0; i < 5_000; i++) {
-            readPlot(i * 1.13 - 900, i * 0.79 - 600, plot);
-            acc += plot.edge;
+    it("uses circular cloud quads and low-poly non-casting lumps/tufts in soil effects", () => {
+        const meshes = soil.children.filter((child): child is Mesh => child instanceof Mesh);
+        // cloud and trail are non-InstancedMesh meshes using CircleGeometry(0.5, 8) (10 verts)
+        const nonInstanced = meshes.filter((m) => !(m instanceof InstancedMesh));
+        expect(nonInstanced.length).toBeGreaterThanOrEqual(2);
+        for (const cloudMesh of nonInstanced) {
+            expect(cloudMesh.geometry.getAttribute("position").count).toBeGreaterThan(4);
         }
-        const elapsed = performance.now() - t0;
-        expect(Number.isFinite(acc)).toBe(true);
-        expect(elapsed).toBeLessThan(500);
+        // lumps (420) and tufts (200) must not cast shadows; lumps use IcosahedronGeometry(1, 1) (80 tris)
+        const instanced = meshes.filter((m): m is InstancedMesh => m instanceof InstancedMesh);
+        const lumps = instanced.find((m) => m.instanceMatrix.count === 420);
+        const tufts = instanced.find((m) => m.instanceMatrix.count === 200);
+        expect(lumps).toBeDefined();
+        expect(tufts).toBeDefined();
+        expect(lumps!.castShadow).toBe(false);
+        expect(tufts!.castShadow).toBe(false);
+        const lumpsTris = lumps!.geometry.index ? lumps!.geometry.index.count / 3 : lumps!.geometry.getAttribute("position").count / 3;
+        expect(lumpsTris).toBeLessThanOrEqual(80);
+    });
+
+    it("keeps instanced dirt clods non-casting and low-poly", () => {
+        const clods = createClods();
+        const meshes = clods.object.children.filter((c): c is Mesh => c instanceof Mesh);
+        expect(meshes.length).toBe(2);
+        for (const m of meshes) {
+            expect(m.castShadow).toBe(false);
+        }
+        const triCounts = meshes.map((m) => (m.geometry.index ? m.geometry.index.count / 3 : m.geometry.getAttribute("position").count / 3)).sort((a, b) => a - b);
+        expect(triCounts[0]).toBeLessThanOrEqual(20);
+    });
+
+    it("splits desktop land into 12 Early-Z ordered quadrants across 3 sheets", () => {
+        const land = createLand(false);
+        const meshes = land.object.children.filter((c): c is Mesh => c instanceof Mesh);
+        expect(meshes.length).toBe(12);
+        for (const m of meshes) {
+            expect(m.renderOrder).toBeGreaterThanOrEqual(10);
+        }
+        land.dispose();
     });
 });

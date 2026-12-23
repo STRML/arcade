@@ -8,7 +8,7 @@ import { stormUniforms } from "../storm/atmosphere";
 import { readStormNoise } from "../storm/noise";
 import { readStroke, ringUniforms } from "../storm/ring";
 import { Blade, readBlades } from "./blades";
-import { holdsCrop, readNear0, readTint0, readWay0 } from "./fieldMap";
+import { holdsCrop, readNear, readTint, readWay } from "./fieldMap";
 import { readHeightNode, readRoadOff } from "./heightNodes";
 import { byCrop, rakedHigh, readRows, readStray, readSunbreak, readSwath, readWildTint, readWindrow } from "./landView";
 import { makeCards, makeCorn, makeFlower } from "./plants";
@@ -136,8 +136,8 @@ function makeTable({ parts, rows, seeds }: Laid, middle: any, high: any, sheetAc
             const firstOff = readRoadOff(first) as any;
             const isAcross = firstOff.x.lessThan(firstOff.y);
             const set = vec2(isAcross.select(crowd(first.x), first.x), isAcross.select(first.y, crowd(first.y))).toVar() as any;
-            const near = readNear0(set).toVar() as any;
-            const way = readWay0(set).toVar() as any;
+            const near = readNear(set, { lod: 0 }).toVar() as any;
+            const way = readWay(set, { lod: 0 }).toVar() as any;
             const crop = way.x;
             const isRows = byCrop(crop, [0, 0, 1, 0, 0, 0]);
             const isWheat = byCrop(crop, [0, 1, 0, 0, 0, 0]);
@@ -149,7 +149,7 @@ function makeTable({ parts, rows, seeds }: Laid, middle: any, high: any, sheetAc
             If(isRows.greaterThan(0.5).and(near.x.greaterThan(0.3)), () => {
                 const nudge = floor(lines.across.div(0.94).add(0.5)).mul(0.94).sub(lines.across).mul(0.93);
                 If(lines.isTurned, () => {
-                    const inward2 = vec2((readNear0(set.add(vec2(1, 0))) as any).x.sub((readNear0(set.sub(vec2(1, 0))) as any).x), (readNear0(set.add(vec2(0, 1))) as any).x.sub((readNear0(set.sub(vec2(0, 1))) as any).x)) as any;
+                    const inward2 = vec2((readNear(set.add(vec2(1, 0)), { lod: 0 }) as any).x.sub((readNear(set.sub(vec2(1, 0)), { lod: 0 }) as any).x), (readNear(set.add(vec2(0, 1)), { lod: 0 }) as any).x.sub((readNear(set.sub(vec2(0, 1)), { lod: 0 }) as any).x)) as any;
                     const round2 = inward2.div(max(length(inward2), 0.01));
                     place.assign(set.add(round2.mul(nudge)));
                 }).Else(() => {
@@ -164,7 +164,7 @@ function makeTable({ parts, rows, seeds }: Laid, middle: any, high: any, sheetAc
             const road = min(off.x, off.y);
             const clump = texture3D(noise, vec3(place.x.div(11), 0.4, place.y.div(11)), 0).r.toVar() as any;
             const ragged = texture3D(noise, vec3(place.x.div(3.1), 0.8, place.y.div(3.1)), 0).r.toVar() as any;
-            const tint = readTint0(place).toVar() as any;
+            const tint = readTint(place, { lod: 0 }).toVar() as any;
             const scar = readScar(place) as any;
             const press = readPress(place) as any;
             //  The ground's own border, some plants a step past it.
@@ -481,16 +481,15 @@ export function createGrass(isBare: boolean) {
             high.value = Math.max(0, camera.position.y - readHeight(camera.position.x, camera.position.z) - 8) * 0.8;
             lookFrom(camera);
             let isAny = false;
-            for (const sheet of drawn) {
+            const active = [0, 0, 0, 0];
+            drawn.forEach((sheet, i) => {
                 sheet.show(x, z, high.value);
-                isAny ||= sheet.group.children[0]?.visible ?? false;
-            }
-            sheetActive.value.set(
-                drawn[0]?.group.children[0]?.visible ? 1 : 0,
-                drawn[1]?.group.children[0]?.visible ? 1 : 0,
-                drawn[2]?.group.children[0]?.visible ? 1 : 0,
-                drawn[3]?.group.children[0]?.visible ? 1 : 0,
-            );
+                if (sheet.group.children[0]?.visible) {
+                    active[i] = 1;
+                    isAny = true;
+                }
+            });
+            sheetActive.value.set(active[0]!, active[1]!, active[2]!, active[3]!);
             if (!drawer) return;
             //  Bare, the sheet the cars press is not kept: a phone's card would carry it to and fro each picture.
             if (!isBare) drawTracks(drawer);

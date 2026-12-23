@@ -89,31 +89,16 @@ export function stepMirror(seconds: number) {
     round.textureNeedsUpdate = true;
 }
 
-/** What a polished thing sees along `ray`; `soft` 0 is a mirror, 1 a blur. */
-export const readMirror = (ray: Any, soft: Any) => {
+/** What a polished thing sees along `ray`; `soft` 0 is a mirror, 1 a blur.
+ *  Pass `isSoft = true` for blurry lookups inside non-uniform control flow (skips `fwidth`). */
+export const readMirror = (ray: Any, soft: Any, isSoft = false) => {
     const at = vec2(atan(ray.z, ray.x).div(tau).add(0.5), sign(ray.y).mul(sqrt(abs(ray.y).add(1e-6))).mul(0.5).add(0.5)) as Any;
-    //  From the ray itself: the picture's own place jumps where it closes.
-    const least = log2(length(fwidth(ray)).mul(across.div(tau)).max(0.5)) as Any;
-    const seen = round.sample(at).level(max(least, (soft as Any).mul(7))).rgb as Any;
+    const lod = isSoft
+        ? (soft as Any).mul(7)
+        //  From the ray itself: the picture's own place jumps where it closes.
+        : max(log2(length(fwidth(ray)).mul(across.div(tau)).max(0.5)), (soft as Any).mul(7));
+    const seen = round.sample(at).level(lod).rgb as Any;
     //  The funnel's dark column, on the side that faces it.
-    const level = length(ray.xz).max(0.03) as Any;
-    const toFoot = u.foot.xy.add(u.lean.mul(0.3)).sub(positionWorld.xz) as Any;
-    const along = dot(toFoot, ray.xz).div(level.mul(level)) as Any;
-    const height = clamp(positionWorld.y.add(ray.y.mul(max(along, 0))), 0, 150) as Any;
-    const toAxis = readAxis(height).sub(positionWorld.xz) as Any;
-    const miss = abs(ray.x.mul(toAxis.y).sub(ray.z.mul(toAxis.x))).div(level) as Any;
-    const reach = readRadius(height) as Any;
-    const blur = (soft as Any).mul(length(toAxis)).mul(0.5).add(3.5) as Any;
-    const isIn = smoothstep(reach.add(blur), reach.sub(blur), miss).mul(step(0, along)).mul(smoothstep(-0.02, 0.01, ray.y)).mul(u.foot.z) as Any;
-    const wall = mix(vec3(0.02, 0.027, 0.032), vec3(0.05, 0.036, 0.024), exp(height.div(-9))) as Any;
-    const flash = vec3(0.62, 0.74, 1).mul(u.flash.z).mul(0.12).mul(smoothstep(0, 0.2, ray.y)) as Any;
-    return mix(seen, wall, isIn).add(flash) as Any;
-};
-
-/** Variant without fwidth for blurry lookups (soft >= 0.75) inside non-uniform control flow. */
-export const readMirrorSoft = (ray: Any, soft: Any) => {
-    const at = vec2(atan(ray.z, ray.x).div(tau).add(0.5), sign(ray.y).mul(sqrt(abs(ray.y).add(1e-6))).mul(0.5).add(0.5)) as Any;
-    const seen = round.sample(at).level((soft as Any).mul(7)).rgb as Any;
     const level = length(ray.xz).max(0.03) as Any;
     const toFoot = u.foot.xy.add(u.lean.mul(0.3)).sub(positionWorld.xz) as Any;
     const along = dot(toFoot, ray.xz).div(level.mul(level)) as Any;

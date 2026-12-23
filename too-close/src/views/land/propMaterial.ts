@@ -7,7 +7,7 @@ import { stormUniforms } from "../storm/atmosphere";
 import { readStormNoise } from "../storm/noise";
 import { axisOf, bendSheet, bumpNormal, flyFrom, hidesFoot, turnBy } from "./flight";
 import { lies, Skin } from "./pieces";
-import { Build, Ground, readBuildDetailGrad, readBuildScan, readBuildScanGrad, readGroundScanGrad } from "./scans";
+import { Build, Ground, readBuildDetail, readBuildScan, readGroundScan } from "./scans";
 import { readSprays } from "./sprays";
 
 //  One material for everything that stands on the land. The vertex half holds
@@ -39,7 +39,7 @@ export function paintSkin(tint: any, at: any, local: any, own: any, weather: any
     const detail = Fn(() => {
         const res = vec3(0, 0, 0.5).toVar() as any;
         If(isScanned.greaterThan(0.5), () => {
-            res.assign(readBuildDetailGrad(at.div(span), layer, atDx.div(span), atDy.div(span)));
+            res.assign(readBuildDetail(at.div(span), layer, atDx.div(span), atDy.div(span)));
         });
         return res;
     })();
@@ -68,10 +68,10 @@ export function paintSkin(tint: any, at: any, local: any, own: any, weather: any
     const straws = Fn(() => {
         const res = vec3(1).toVar() as any;
         If(isHay.greaterThan(0.5), () => {
-            const s1 = readGroundScanGrad(vec2(at.x.mul(1.35), at.y.mul(0.42)), float(Ground.Straw), vec2(atDx.x.mul(1.35), atDx.y.mul(0.42)), vec2(atDy.x.mul(1.35), atDy.y.mul(0.42)));
+            const s1 = readGroundScan(vec2(at.x.mul(1.35), at.y.mul(0.42)), float(Ground.Straw), vec2(atDx.x.mul(1.35), atDx.y.mul(0.42)), vec2(atDy.x.mul(1.35), atDy.y.mul(0.42)));
             const uv2Dx = vec2(atDx.x.mul(0.52).add(atDx.y.mul(0.07)), atDx.y.mul(0.2));
             const uv2Dy = vec2(atDy.x.mul(0.52).add(atDy.y.mul(0.07)), atDy.y.mul(0.2));
-            const s2 = readGroundScanGrad(vec2(at.x.mul(0.52).add(at.y.mul(0.07)).add(0.31), at.y.mul(0.2)), float(Ground.Straw), uv2Dx, uv2Dy);
+            const s2 = readGroundScan(vec2(at.x.mul(0.52).add(at.y.mul(0.07)).add(0.31), at.y.mul(0.2)), float(Ground.Straw), uv2Dx, uv2Dy);
             res.assign(s1.mul(s2.mul(0.7).add(0.3)));
         });
         return res;
@@ -87,7 +87,9 @@ export function paintLoot(tint: any, at: any, local: any, own: any, weather: any
     const isEnd = step(Skin.TornBoards - 0.5, tint.w) as any;
     return mix(paintSkin(vec4(tint.xyz, mix(tint.w, float(Skin.Timber), isEnd)), at, local, own, weather).color, rawWood(at), isEnd);
 }
-const rawWood = (at: any): any => vec3(0.38, 0.262, 0.15).mul(readBuildScan(at.mul(vec2(2.2, 0.35)), float(Build.Planks)));
+const rawWoodScale = vec2(2.2, 0.35);
+const rawWood = (at: any, dx?: any, dy?: any): any =>
+    vec3(0.38, 0.262, 0.15).mul(readBuildScan(at.mul(rawWoodScale), float(Build.Planks), dx?.mul(rawWoodScale), dy?.mul(rawWoodScale)));
 
 /** The player's car as drawn: what stands over it is thinned. */
 export const mineAt = uniform(new Vector3(0, -999, 0));
@@ -260,7 +262,7 @@ export function makePropMaterial(kind: Stand, isBare = false) {
         const bark = isBare ? vec3(0.8) : Fn(() => {
             const res = vec3(0.8).toVar() as any;
             If(isLeaf.lessThan(0.5), () => {
-                res.assign(readBuildScanGrad(at.div(1.3), float(Build.Bark), atDx.div(1.3), atDy.div(1.3)));
+                res.assign(readBuildScan(at.div(1.3), float(Build.Bark), atDx.div(1.3), atDy.div(1.3)));
             });
             return res;
         })() as any;
@@ -344,7 +346,7 @@ export function makePropMaterial(kind: Stand, isBare = false) {
     const rawWoodColor = Fn(() => {
         const res = vec3(0).toVar() as any;
         If(isEnd.mul(snapped).greaterThan(0.005), () => {
-            res.assign(vec3(0.38, 0.262, 0.15).mul(readBuildScanGrad(at.mul(vec2(2.2, 0.35)), float(Build.Planks), atDx.mul(2.2), atDy.mul(0.35))));
+            res.assign(rawWood(at, atDx, atDy));
         });
         return res;
     })();

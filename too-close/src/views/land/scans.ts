@@ -66,29 +66,21 @@ const groundDetail = isPhone ? load("land-ground-detail-small.webp", 512, 6, tru
 const build = load("land-build.webp", 512, 7);
 const buildDetail = load("land-build-detail.webp", 512, 7, isPhone);
 
-const readColor = (from: DataArrayTexture, uv: any, layer: any): any => {
-    const held = (texture(from, uv) as any).depth(int(layer)).rgb;
-    return held.mul(held).mul(4);
+const sampleLayer = (from: DataArrayTexture, uv: any, layer: any, dx?: any, dy?: any): any => {
+    const node = (texture(from, uv) as any).depth(int(layer));
+    return (dx !== undefined && dy !== undefined ? node.grad(dx, dy) : node).rgb;
 };
-const readColorGrad = (from: DataArrayTexture, uv: any, layer: any, dx: any, dy: any): any => {
-    const held = (texture(from, uv) as any).depth(int(layer)).grad(dx, dy).rgb;
+const readColor = (from: DataArrayTexture, uv: any, layer: any, dx?: any, dy?: any): any => {
+    const held = sampleLayer(from, uv, layer, dx, dy);
     return held.mul(held).mul(4);
 };
 /** xy the slope, z the height 0 to 1. */
-const readDetail = (from: DataArrayTexture, uv: any, layer: any): any => {
-    const held = (texture(from, uv) as any).depth(int(layer)).rgb;
+const readDetail = (from: DataArrayTexture, uv: any, layer: any, dx?: any, dy?: any): any => {
+    const held = sampleLayer(from, uv, layer, dx, dy);
     return vec3(held.xy.sub(0.5).mul(2), held.z);
 };
-const readDetailGrad = (from: DataArrayTexture, uv: any, layer: any, dx: any, dy: any): any => {
-    const held = (texture(from, uv) as any).depth(int(layer)).grad(dx, dy).rgb;
-    return vec3(held.xy.sub(0.5).mul(2), held.z);
-};
-export const readGroundScan = (uv: any, layer: any) => readColor(ground, uv, layer);
-export const readGroundScanGrad = (uv: any, layer: any, dx: any, dy: any) => readColorGrad(ground, uv, layer, dx, dy);
-export const readGroundDetail = (uv: any, layer: any) => readDetail(groundDetail, uv, layer);
-export const readGroundDetailGrad = (uv: any, layer: any, dx: any, dy: any) => readDetailGrad(groundDetail, uv, layer, dx, dy);
-export const readBuildScan = (uv: any, layer: any) => readColor(build, uv, layer);
-export const readBuildScanGrad = (uv: any, layer: any, dx: any, dy: any) => readColorGrad(build, uv, layer, dx, dy);
-export const readBuildDetail = (uv: any, layer: any) => readDetail(buildDetail, uv, layer);
-export const readBuildDetailGrad = (uv: any, layer: any, dx: any, dy: any) => readDetailGrad(buildDetail, uv, layer, dx, dy);
+export const readGroundScan = (uv: any, layer: any, dx?: any, dy?: any) => readColor(ground, uv, layer, dx, dy);
+export const readGroundDetail = (uv: any, layer: any, dx?: any, dy?: any) => readDetail(groundDetail, uv, layer, dx, dy);
+export const readBuildScan = (uv: any, layer: any, dx?: any, dy?: any) => readColor(build, uv, layer, dx, dy);
+export const readBuildDetail = (uv: any, layer: any, dx?: any, dy?: any) => readDetail(buildDetail, uv, layer, dx, dy);
 void float;

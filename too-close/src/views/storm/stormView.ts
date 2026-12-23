@@ -190,10 +190,8 @@ const readSoftly = (isBare: boolean) => {
  *  no detail. The streaks lie on the funnel's own round and turn with it.
  *  x is how much light a streak catches, 1 for none; y its height, 0 to 1;
  *  z and w how bright and how white the reading's sheet of light lies on it. */
-const makeGrain = (isBare: boolean) => Fn(([shown]: [any]) => {
+const makeGrain = (isBare: boolean) => Fn(() => {
     const said = vec4(1, 0.5, 0, 0).toVar();
-    //  Most of the screen has no funnel on it, and pays nothing.
-    If(shown.greaterThan(0.004), () => {
     const noise = readStormNoise();
     const rd = readWay().toVar();
     const flat = vec2(rd.x, rd.z);
@@ -279,7 +277,6 @@ const makeGrain = (isBare: boolean) => Fn(([shown]: [any]) => {
     const some = smoothstep(0.3, 0.7, texture3D(noise, vec3(spot.mul(2), h.div(70), float(0.4)), 0).r as any).mul(0.75).add(0.25) as any;
     const share = smoothstep(mix(float(0.12), float(-0.1), beside), 0.6, square).mul(mix(some, float(1), beside.mul(0.45))).mul(smoothstep(5, 16, away)).mul(smoothstep(420, 160, away)).mul(smoothstep(-1, mix(float(2.5), float(17), smoothstep(-0.12, -0.45, rd.y)), p.y.sub(u.ground))).mul(smoothstep(cloudBase * 0.72, 38, h)).mul(smoothstep(1.1, 0.35, length(fwidth(p)))).mul(smoothstep(0.3, 0.06, loose)).mul(u.crisp);
     said.assign(vec4(mix(float(1), clamp(light, 0.4, 1.8), share) as any, mix(mix(float(0.5), height, share), height.sub(0.5).mul(1.8).add(0.5), beside) as any, readScanOn(p, height, square) as any));
-    });
     return said;
 });
 
@@ -324,7 +321,7 @@ export function createStorm(isBare: boolean) {
             const bright = max(dot(seen.rgb, weigh), 0.0001);
             const share = bright.sub((isBare ? (varying(dot(skyBroad(readCornerWay()), weigh)) as any) : dot(skyBehind(way), weigh)).mul(seen.a.oneMinus())).div(bright.mul(max(seen.a, 0.04)));
             const alone = seen.rgb.mul(clamp(share, 0.12, 1.4));
-            const grain = makeGrain(isBare)(seen.a).toVar() as any;
+            const grain = makeGrain(isBare)().toVar() as any;
             const color = mix(alone, seen.rgb, smoothstep(0, 0.14, way.y)).mul(mix(float(1), grain.x, smoothstep(0.1, 0.6, seen.a))).add(mix(scanUniforms.color as any, vec3(1), grain.w).mul(grain.z.max(0)).add((scanUniforms.mineColor as any).mul(grain.z.negate().max(0))).mul(smoothstep(0.2, 0.8, seen.a)));
             //  A soft edge tears along the same streaks.
             const thin = seen.a.mul(seen.a.oneMinus()).mul(4) as any;
@@ -369,8 +366,7 @@ export function createStorm(isBare: boolean) {
             dome.position.copy(camera.position);
             veil.position.copy(camera.position);
             if (!scan) return;
-            scan.position.copy(camera.position);
-            //  It lies over the whole picture: with no reading it is not drawn.
+            //  The scan sheet is built in world coordinates, so keep its transform at the origin.
             scan.visible = isWarming() || scanUniforms.strength.value > 0.002;
         },
     };

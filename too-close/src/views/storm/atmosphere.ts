@@ -179,9 +179,9 @@ export const readRadius = /*@__PURE__*/ Fn(([h]: [any]) => {
         .mul(mix(float(0.35), float(1), u.foot.z));
 });
 
-/** Density of the funnel at p: x its cloud, y its dust, z how deep inside
- *  the wall it is. Bare, half of its eight looks at the noise stand for two. */
-const makeFunnel = (isBare: boolean) => Fn(([p]: [any]) => {
+/** Density of the funnel at p. `mode`: "full" returns (cloud, dust, depth, streak),
+ *  "shadow" uses 2 octaves + coarse curl returning (cloud, dust), "depth" uses 3 octaves returning depth. */
+const makeFunnel = (isBare: boolean, mode: "full" | "shadow" | "depth" = "full"): any => Fn(([p]: [any]) => {
     const noise = readStormNoise();
     const h = p.y;
     //  Read at a level of its own: beside a jittered march the card's guess is
@@ -204,27 +204,37 @@ const makeFunnel = (isBare: boolean) => Fn(([p]: [any]) => {
         level,
     );
     const radius = readRadius(h);
-    const c = texture3D(
-        noise,
-        vec3(angle.mul(11).add(climb.mul(15.7)).sub(t.mul(2.6)), climb.mul(5).sub(t.mul(0.4)), r.div(24)),
-        level,
-    );
+    const isShadow = mode === "shadow";
+    const c = isShadow
+        ? a
+        : texture3D(
+            noise,
+            vec3(angle.mul(11).add(climb.mul(15.7)).sub(t.mul(2.6)), climb.mul(5).sub(t.mul(0.4)), r.div(24)),
+            level,
+        );
     //  The finest one is what a driver beside it sees move.
-    const e = isBare ? c : texture3D(
-        noise,
-        vec3(angle.mul(17).add(climb.mul(24)).sub(t.mul(4.4)), climb.mul(13).sub(t.mul(1.1)), r.div(13)),
-        level,
-    );
-    const ragged = a.r.sub(0.5).mul(1.3).add(b.r.sub(0.5).mul(0.75)).add(c.r.sub(0.5).mul(0.5)).add(e.r.sub(0.5).mul(0.42));
+    const e = isBare || mode !== "full"
+        ? c
+        : texture3D(
+            noise,
+            vec3(angle.mul(17).add(climb.mul(24)).sub(t.mul(4.4)), climb.mul(13).sub(t.mul(1.1)), r.div(13)),
+            level,
+        );
+    const ragged = isShadow
+        ? a.r.sub(0.5).mul(1.3).add(b.r.sub(0.5).mul(0.75))
+        : mode === "depth"
+            ? a.r.sub(0.5).mul(1.3).add(b.r.sub(0.5).mul(0.75)).add(c.r.sub(0.5).mul(0.5))
+            : a.r.sub(0.5).mul(1.3).add(b.r.sub(0.5).mul(0.75)).add(c.r.sub(0.5).mul(0.5)).add(e.r.sub(0.5).mul(0.42));
     const rough = mix(float(4.2), float(38), pow(clamp(h.div(cloudBase), 0, 1), 1.7));
     //  At the foot it flares into a collar of torn earth, all lumps.
     const collar = exp(max(h, 0).div(-6.8)).mul(u.foot.z).toVar();
     const depth = radius.sub(r).add(collar.mul(8.5)).add(ragged.mul(rough.add(collar.mul(13))));
+    if (mode === "depth") return depth;
     //  Down where the cars are its face is a wall. Higher up it frays: thin
     //  first, in the strands of the finest streaks, and solid only well in.
     const fray = clamp(h.sub(26).div(60), 0, 1).toVar();
     const lumps = a.r.toVar() as any;
-    if (!isBare) {
+    if (!isBare && !isShadow) {
         If(h.greaterThan(17), () => {
             lumps.assign(texture3D(noise, vec3(p.x.div(95), h.div(80).sub(t.mul(0.03)), p.z.div(95)), 0).r);
         });
@@ -237,12 +247,9 @@ const makeFunnel = (isBare: boolean) => Fn(([p]: [any]) => {
     const high = smoothstep(46, cloudBase, h).toVar() as any;
     //  Where it tears the ground it is no wall: it boils out into its dust.
     const inside = smoothstep(mix(float(-0.4), float(-3), fray).sub(high.mul(12)).sub(collar.mul(1.5)), mix(float(2.6), float(8), fray).add(high.mul(44)).add(collar.mul(13)), depth);
-    const cloud = mix(inside, inside.mul(inside).mul(smoothstep(0.36, 0.6, mix(c.r.mul(0.4).add(e.r.mul(0.6)), float(1), inside))), fray).mul(smoothstep(-3, 0.5, h));
-    //  Vapor torn off the face, so its edge frays out and is no cut line.
-    const veil = smoothstep(mix(float(-5), float(-40), high), -0.5, depth)
-        .mul(smoothstep(0.46, 0.64, mix(c.r.mul(0.45).add(e.r.mul(0.55)), b.r.mul(0.6).add(c.r.mul(0.4)), high)))
-        .mul(smoothstep(2, 14, h))
-        .mul(u.veil);
+    const cloud = isShadow
+        ? mix(inside, inside.mul(inside), fray).mul(smoothstep(-3, 0.5, h))
+        : mix(inside, inside.mul(inside).mul(smoothstep(0.36, 0.6, mix(c.r.mul(0.4).add(e.r.mul(0.6)), float(1), inside))), fray).mul(smoothstep(-3, 0.5, h));
     //  The skirt: dust thrown out at the foot, thick low down, in curls.
     const dust = float(0).toVar() as any;
     If(h.lessThan(46), () => {
@@ -251,12 +258,12 @@ const makeFunnel = (isBare: boolean) => Fn(([p]: [any]) => {
             vec3(angle.mul(4).sub(t.mul(0.8)).add(r.div(60)), h.div(38).sub(t.mul(0.22)), r.div(42).sub(t.mul(0.1))),
             level,
         );
-        const curl2 = isBare ? curl : texture3D(
+        const curl2 = isBare || isShadow ? curl : texture3D(
             noise,
             vec3(angle.mul(9).sub(t.mul(1.7)).add(r.div(21)), h.div(15).sub(t.mul(0.6)), r.div(16).sub(t.mul(0.25))),
             level,
         );
-        const roll = curl.r.mul(0.58).add(curl2.r.mul(0.42)).toVar();
+        const roll = isShadow ? curl.r : curl.r.mul(0.58).add(curl2.r.mul(0.42)).toVar();
         //  From far off it stands in a wide low bank of what it tears up. Beside
         //  it that bank would hide the cars, so it thins as the eye comes near.
         const far = smoothstep(45, 130, length(vec2(u.foot.x, u.foot.y).sub(vec2(u.eye.x, u.eye.z)))) as any;
@@ -270,68 +277,17 @@ const makeFunnel = (isBare: boolean) => Fn(([p]: [any]) => {
                 .mul(u.foot.z),
         );
     });
+    if (isShadow) return vec2(cloud.mul(melt) as any, dust);
+    //  Vapor torn off the face, so its edge frays out and is no cut line.
+    const veil = smoothstep(mix(float(-5), float(-40), high), -0.5, depth)
+        .mul(smoothstep(0.46, 0.64, mix(c.r.mul(0.45).add(e.r.mul(0.55)), b.r.mul(0.6).add(c.r.mul(0.4)), high)))
+        .mul(smoothstep(2, 14, h))
+        .mul(u.veil);
     //  The streaks' own light and dark, which the eye reads the turn by.
     //  Up in the cloud they part into lumps, or they would ring it like a bowl.
     const wound = a.r.mul(0.42).add(b.r.mul(0.34)).add(c.r.mul(0.14)).add(e.r.mul(0.1)) as any;
     const streak = smoothstep(0.38, 0.62, mix(wound, lumps, smoothstep(40, 100, h).mul(0.7)));
     return vec4(cloud.add(veil).mul(melt) as any, dust, depth, streak);
-});
-
-/** Coarse sun-shadow density (x: cloud, y: dust) using 2 octaves + gated curl. */
-const makeFunnelShadow = () => Fn(([p]: [any]) => {
-    const noise = readStormNoise();
-    const h = p.y;
-    const level = clamp(length(p.sub(u.eye)).div(170), 0, 2);
-    const off = vec2(p.x, p.z).sub(readAxis(h)).toVar();
-    const r = length(off).toVar();
-    const angle = atan(off.y, off.x).div(tau);
-    const t = u.seconds;
-    const climb = h.div(110);
-    const a = texture3D(noise, vec3(angle.mul(2).add(climb.mul(2.9)).sub(t.mul(0.42)), climb.sub(t.mul(0.05)), r.div(95)), level);
-    const b = texture3D(noise, vec3(angle.mul(5).add(climb.mul(7.2)).sub(t.mul(1.35)), climb.mul(2.1).sub(t.mul(0.16)), r.div(48)), level);
-    const ragged = a.r.sub(0.5).mul(1.3).add(b.r.sub(0.5).mul(0.75));
-    const rough = mix(float(4.2), float(38), pow(clamp(h.div(cloudBase), 0, 1), 1.7));
-    const collar = exp(max(h, 0).div(-6.8)).mul(u.foot.z).toVar();
-    const depth = readRadius(h).sub(r).add(collar.mul(8.5)).add(ragged.mul(rough.add(collar.mul(13))));
-    const fray = clamp(h.sub(26).div(60), 0, 1).toVar();
-    const melt = smoothstep(128, 52, h.add(a.r.sub(0.5).mul(70))).toVar() as any;
-    const high = smoothstep(46, cloudBase, h).toVar() as any;
-    const inside = smoothstep(mix(float(-0.4), float(-3), fray).sub(high.mul(12)).sub(collar.mul(1.5)), mix(float(2.6), float(8), fray).add(high.mul(44)).add(collar.mul(13)), depth);
-    const cloud = mix(inside, inside.mul(inside), fray).mul(smoothstep(-3, 0.5, h));
-    const dust = float(0).toVar() as any;
-    If(h.lessThan(46), () => {
-        const curl = texture3D(noise, vec3(angle.mul(4).sub(t.mul(0.8)).add(r.div(60)), h.div(38).sub(t.mul(0.22)), r.div(42).sub(t.mul(0.1))), level).r;
-        const far = smoothstep(45, 130, length(vec2(u.foot.x, u.foot.y).sub(vec2(u.eye.x, u.eye.z)))) as any;
-        const reach = float(27).add(far.mul(20)).add(curl.sub(0.5).mul(mix(float(26), float(46), far))).add(h.mul(0.3));
-        dust.assign(
-            smoothstep(reach, reach.sub(17), r)
-                .mul(mix(float(1.25), float(2.4), far))
-                .mul(exp(h.div(mix(float(-4.6), float(-11), far)).mul(mix(float(1.8), float(0.7), curl))))
-                .mul(smoothstep(0.3, 0.56, curl))
-                .mul(smoothstep(46, 22, h))
-                .mul(u.foot.z),
-        );
-    });
-    return vec2(cloud.mul(melt) as any, dust);
-});
-
-/** Lightweight signed-depth query for lump normal shading (drops lumps/curl/dust). */
-const makeFunnelDepthOnly = () => Fn(([p]: [any]) => {
-    const noise = readStormNoise();
-    const h = p.y;
-    const level = clamp(length(p.sub(u.eye)).div(170), 0, 2);
-    const off = vec2(p.x, p.z).sub(readAxis(h)).toVar();
-    const r = length(off).toVar();
-    const angle = atan(off.y, off.x).div(tau);
-    const t = u.seconds;
-    const climb = h.div(110);
-    const a = texture3D(noise, vec3(angle.mul(2).add(climb.mul(2.9)).sub(t.mul(0.42)), climb.sub(t.mul(0.05)), r.div(95)), level);
-    const b = texture3D(noise, vec3(angle.mul(5).add(climb.mul(7.2)).sub(t.mul(1.35)), climb.mul(2.1).sub(t.mul(0.16)), r.div(48)), level);
-    const c = texture3D(noise, vec3(angle.mul(11).add(climb.mul(15.7)).sub(t.mul(2.6)), climb.mul(5).sub(t.mul(0.4)), r.div(24)), level);
-    const ragged = a.r.sub(0.5).mul(1.3).add(b.r.sub(0.5).mul(0.75)).add(c.r.sub(0.5).mul(0.5));
-    const rough = mix(float(4.2), float(38), pow(clamp(h.div(cloudBase), 0, 1), 1.7));
-    const collar = exp(max(h, 0).div(-6.8)).mul(u.foot.z);
-    return readRadius(h).sub(r).add(collar.mul(8.5)).add(ragged.mul(rough.add(collar.mul(13))));
 });
 
 /** Density of the ceiling at p. */
@@ -369,26 +325,6 @@ const makeCeiling = (isBare: boolean) => Fn(([p]: [any]) => {
     );
 });
 
-/** Coarse 2-octave ceiling shadow query. */
-const makeCeilingShadow = () => Fn(([p]: [any]) => {
-    const noise = readStormNoise();
-    const t = u.seconds;
-    const off = vec2(p.x, p.z).sub(readAxis(float(cloudBase))).toVar();
-    const r = length(off).toVar();
-    const twist = float(520).div(r.add(190)).add(t.mul(0.028));
-    const c = cos(twist);
-    const s = sin(twist);
-    const turned = vec2(off.x.mul(c).sub(off.y.mul(s)), off.x.mul(s).add(off.y.mul(c)));
-    const q = vec3(turned.x.div(560), p.y.div(330), turned.y.div(560));
-    const big = texture3D(noise, q);
-    const lump = texture3D(noise, q.mul(2.3).add(vec3(0.31, t.mul(0.003), 0.17)));
-    const wall = smoothstep(210, 60, r).mul(58);
-    const rim = r.add(big.r.sub(0.5).mul(330)).add(lump.r.sub(0.5).mul(150));
-    const lift = smoothstep(330, 560, rim).mul(260);
-    const base = float(cloudBase + 38).sub(wall).add(lift).sub(big.r.sub(0.42).mul(135)).sub(lump.r.sub(0.45).mul(74));
-    return clamp(p.y.sub(base).div(26).add(lump.r.sub(0.55).mul(1.15)).add(smoothstep(170, 70, r).mul(smoothstep(cloudBase - 62, cloudBase - 18, p.y)).mul(1.1)), 0, 1);
-});
-
 const marchSteps = uniform(60);
 const deckSteps = uniform(20);
 /** How finely the storm is walked through: it is most of a picture's cost. */
@@ -410,14 +346,12 @@ const soften = /*@__PURE__*/ Fn(() => {
 });
 
 const drawSky = (isBare: boolean) => Fn(() => {
-    const [readFunnel, readFunnelShadow, readFunnelDepthOnly, readCeiling, readCeilingShadow, readOpenSky] = [
-        makeFunnel(isBare),
-        makeFunnelShadow(),
-        makeFunnelDepthOnly(),
-        makeCeiling(isBare),
-        makeCeilingShadow(),
-        makeOpenSky(isBare),
-    ];
+    const readFunnel = makeFunnel(isBare);
+    const readFunnelShadow = isBare ? undefined : makeFunnel(false, "shadow");
+    const readFunnelDepthOnly = isBare ? undefined : makeFunnel(false, "depth");
+    const readCeiling = makeCeiling(isBare);
+    const readCeilingShadow = isBare ? undefined : makeCeiling(true);
+    const readOpenSky = makeOpenSky(isBare);
     //  Below the horizon open sky clouds are 0, so skip all 11 3D noise reads.
     const readSkyAbove = (dir: any) => {
         const res = skyBehind(dir).toVar();
@@ -479,7 +413,6 @@ const drawSky = (isBare: boolean) => Fn(() => {
         const stepLength = leave.sub(enter).div(marchSteps);
         //  Long strides through clear air, short ones at the wall, so the ray
         //  finds its face and its lumps stay hard beside the car.
-        const stride = stepLength.toVar();
         const at = enter.add(stepLength.mul(jitter)).toVar();
         Loop({ start: 0, end: marchSteps as any, type: "int", condition: "<" }, () => {
             const p = ro.add(rd.mul(at)).toVar();
@@ -509,7 +442,7 @@ const drawSky = (isBare: boolean) => Fn(() => {
                     const round = dot(normalize(offLoop.add(1e-4)), normalize(vec2(sun.x, sun.z))).mul(0.5).add(0.5) as any;
                     //  How much of the low sun gets here, from one coarse look toward it.
                     //  Bare or deep behind opacity, its round alone says so.
-                    const shade = isBare
+                    const shade = !readFunnelShadow
                         ? smoothstep(0.4, 0.95, round)
                         : (() => {
                             const sVal = smoothstep(0.4, 0.95, round).toVar();
@@ -522,7 +455,7 @@ const drawSky = (isBare: boolean) => Fn(() => {
                     //  Which way the lump under this point faces: its sun side is
                     //  lit, the crease behind it is not. Bare, pure dust, or deep behind
                     //  opacity, its streaks stand for its lumps.
-                    const facing = isBare
+                    const facing = !readFunnelDepthOnly
                         ? d.w.mul(0.7).add(0.1)
                         : (() => {
                             const fVal = d.w.mul(0.7).add(0.1).toVar();
@@ -601,7 +534,7 @@ const drawSky = (isBare: boolean) => Fn(() => {
                 const d = readCeiling(p).toVar();
                 If(d.greaterThan(0.01), () => {
                     const toward = vec3(sun.x, -0.25, sun.z).mul(46);
-                    const open = isBare
+                    const open = !readCeilingShadow
                         ? d.oneMinus().mul(0.22)
                         : (() => {
                             const oVal = d.oneMinus().mul(0.22).toVar();
