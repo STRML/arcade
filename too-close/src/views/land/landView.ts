@@ -1,17 +1,18 @@
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshLambertNodeMaterial, MeshStandardNodeMaterial, Vector2, type PerspectiveCamera } from "three/webgpu";
 import { abs, cameraPosition, clamp, cos, dFdx, dFdy, dot, float, floor, Fn, fract, If, length, max, min, mix, normalize, positionLocal, positionWorld, pow, reflect, sin, smoothstep, step, texture3D, transformNormalToView, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import { patternSpan } from "../../world/fields";
 import { roadHalf, roadSpacing } from "../../world/land";
 import { withAir, withPlainAir } from "../air";
 import { readReflectedSky } from "../sky";
 import { stormUniforms } from "../storm/atmosphere";
 import { readStormNoise } from "../storm/noise";
 import { readStroke, ringUniforms } from "../storm/ring";
-import { readNear, readTint, readWay } from "./fieldMap";
+import { readNear, readNear0, readTint, readTintGrad, readWay } from "./fieldMap";
 import { isInSight, lookFrom } from "./seen";
 import { readGroundNormal, readHeightNode, readRoadOff } from "./heightNodes";
 import { readScar } from "./scar";
 import { readFurrowWhere, readHeave } from "./soil";
-import { Ground, readGroundDetail, readGroundScan } from "./scans";
+import { Ground, readGroundDetail, readGroundDetailGrad, readGroundScan, readGroundScanGrad } from "./scans";
 import { readTracks } from "./tracks";
 
 const hash = /*@__PURE__*/ Fn(([p]: [any]) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
@@ -253,6 +254,8 @@ export function createLand(isBare: boolean) {
         const heave = level === 0 ? (readHeave(flat) as any).add((readRaked(flat) as any).mul(isNearBy)) : float(0);
         material.positionNode = vec3(positionLocal.x, (readHeightNode(flat) as any).add(heave).sub(drop), positionLocal.z);
         const p = vec2(positionWorld.x, positionWorld.z);
+        const dpx = dFdx(p).toVar() as any;
+        const dpy = dFdy(p).toVar() as any;
         const away = positionWorld.sub(cameraPosition);
         const far = length(away).toVar() as any;
         const eye = away.div(far);
@@ -270,9 +273,15 @@ export function createLand(isBare: boolean) {
 
         //  What stands here.
         const near = readNear(p).toVar();
-        const sunward = readNear(p.add(sunFlat.mul(3))).toVar();
         const tint = readTint(p).toVar();
         const way = readWay(p).toVar();
+        const sunward = Fn(() => {
+            const res = near.toVar() as any;
+            If(near.x.lessThan(8.4).or(way.w.greaterThan(30)).or(abs(near.x).lessThan(4.5)), () => {
+                res.assign(readNear0(p.add(sunFlat.mul(3))));
+            });
+            return res;
+        })();
         const crop = way.x;
         const isWheat = byCrop(crop, [0, 1, 0, 0, 0, 0]);
         const isRows = byCrop(crop, [0, 0, 1, 0, 0, 0]);
@@ -325,7 +334,13 @@ export function createLand(isBare: boolean) {
         //  Plowed land dries in wide bands, and any crop far off shows how it
         //  was sown, so a field holds a grain past its rows.
         const afar = smoothstep(50, 150, far) as any;
-        const band = texture3D(noise, isAlongZ.select((vec3 as any)(p.x.div(19), 0.13, p.y.div(210)), (vec3 as any)(p.x.div(210), 0.13, p.y.div(19)))).r;
+        const band = Fn(() => {
+            const res = float(0.5).toVar() as any;
+            If(isPlowed.greaterThan(0.5).or(afar.greaterThan(0.005)), () => {
+                res.assign(texture3D(noise, isAlongZ.select((vec3 as any)(p.x.div(19), 0.13, p.y.div(210)), (vec3 as any)(p.x.div(210), 0.13, p.y.div(19))), 0).r);
+            });
+            return res;
+        })();
         grown = grown.mul(mix(float(1), mix(float(0.74), float(1.2), smoothstep(0.32, 0.68, band)), max(isPlowed, afar)));
         grown = mix(grown, vec3(0.37, 0.275, 0.11), isHay.mul(mix(float(0.22), ridge, shown)).mul(0.85));
         grown = grown.mul(mix(float(1), mix(float(0.62), float(1.12), smoothstep(0.2, 0.6, crest)), isStubble.mul(shown)));
@@ -377,28 +392,41 @@ export function createLand(isBare: boolean) {
         land = land.mul(mix(vec3(1), vec3(0.5, 0.53, 0.44), smoothstep(3.4, 0.6, abs(near.x.add(1.2).add(fine.r.sub(0.5).mul(3)))).mul(afar).mul(0.8)));
         //  A tall crop's edge throws its shade over the border, and shines where
         //  the sun meets it.
-        const shade = smoothstep(-0.4, 1.6, sunward.x).mul(field.oneMinus()).mul(smoothstep(0.2, 0.9, readTint(p.add(sunFlat.mul(3))).w));
+        const sunTint = Fn(() => {
+            const res = vec4(0).toVar() as any;
+            If(field.lessThan(0.995), () => {
+                res.assign(readTintGrad(p.add(sunFlat.mul(3)), dpx.div(patternSpan), dpy.div(patternSpan)));
+            });
+            return res;
+        })();
+        const shade = smoothstep(-0.4, 1.6, sunward.x).mul(field.oneMinus()).mul(smoothstep(0.2, 0.9, sunTint.w));
         const brow = smoothstep(0.4, -0.6, sunward.x).mul(field).mul(smoothstep(0.2, 0.9, tint.w));
         land = land.mul(shade.mul(0.5).oneMinus()).mul(brow.mul(0.4).add(1));
 
         //  Lanes, farmyards and creek banks.
-        const loose = isClose ? readGroundScan(p.div(2.6), float(Ground.Gravel)) : vec3(1);
         const lane = near.y;
         const isLane = smoothstep(2.35, 1.75, lane.add(fine.r.sub(0.5).mul(0.9)));
         const rut = smoothstep(0.62, 0.3, abs(lane.sub(0.88)).add(grit.r.sub(0.5).mul(0.2)));
-        const dirt = mix(vec3(0.115, 0.078, 0.05), vec3(0.2, 0.15, 0.1), broad).mul(loose);
-        land = mix(land, mix(wild.mul(0.8), dirt, rut.mul(0.8).add(0.16)), isLane);
         const yard = smoothstep(-0.8, 1.6, near.w.add(fine.r.sub(0.5).mul(4)).add(grit.r.sub(0.5).mul(1.5)));
         const trodden = smoothstep(0.32, 0.55, fine.r.mul(0.5).add(broad.mul(0.5)));
-        land = mix(land, mix(wild.mul(0.75), dirt.mul(1.15), trodden.mul(0.75).add(0.25)), yard);
         const culvert = smoothstep(8.5, 11, road);
         const stream = near.z.add(broad.sub(0.5).mul(2.6)).add(fine.r.sub(0.5).mul(0.9));
         const bank = smoothstep(4.4, 2.3, stream).mul(culvert);
         const water = smoothstep(2.05, 1.85, stream).mul(culvert);
-        land = mix(land, vec3(0.05, 0.034, 0.023).mul(loose), bank.mul(0.85));
-
         //  Verge and shoulder: gravel at the tar, then what grows there.
         const shoulder = smoothstep(roadHalf + 1.9, roadHalf + 0.5, road.add(fine.r.sub(0.5).mul(1.5)).add(grit.g.sub(0.5).mul(1.1)));
+        const nearRoad = road.lessThan(roadHalf + 3.5);
+        const loose = !isClose ? vec3(1) : Fn(() => {
+            const res = vec3(1).toVar() as any;
+            If(isLane.greaterThan(0.005).or(yard.greaterThan(0.005)).or(bank.greaterThan(0.005)).or(shoulder.greaterThan(0.005)).or(nearRoad), () => {
+                res.assign(readGroundScanGrad(p.div(2.6), float(Ground.Gravel), dpx.div(2.6), dpy.div(2.6)));
+            });
+            return res;
+        })();
+        const dirt = mix(vec3(0.115, 0.078, 0.05), vec3(0.2, 0.15, 0.1), broad).mul(loose);
+        land = mix(land, mix(wild.mul(0.8), dirt, rut.mul(0.8).add(0.16)), isLane);
+        land = mix(land, mix(wild.mul(0.75), dirt.mul(1.15), trodden.mul(0.75).add(0.25)), yard);
+        land = mix(land, vec3(0.05, 0.034, 0.023).mul(loose), bank.mul(0.85));
         const gravel = mix(vec3(0.085, 0.068, 0.05), vec3(0.15, 0.122, 0.09), broad).mul(loose);
         land = mix(land, gravel, shoulder.mul(0.94));
 
@@ -410,8 +438,23 @@ export function createLand(isBare: boolean) {
         const pressed = smoothstep(38, 21, fromFoot.add(broad.sub(0.5).mul(22)).add(fine.r.sub(0.5).mul(8)));
         const earth = readFurrowWhere(p, max(scar, pressed)).toVar() as any;
         const isHigh = earth.x as any;
-        const mud = mix(vec3(1), isClose ? readGroundScan(p.div(3.4), float(Ground.Mud)) : vec3(1), 0.42) as any;
-        const mudDetail = (isClose ? readGroundDetail(p.div(3.4), float(Ground.Mud)) : vec4(0, 0, 0.5, 1)).toVar() as any;
+        const hem = smoothstep(0.02, 0.3, scarred.add(fine.g.sub(0.5).mul(0.3)).add(grit.g.sub(0.5).mul(0.16))).mul(step(0.01, scarred)).mul(scar.oneMinus()) as any;
+        const tracks = readTracks(p) as any;
+        const mudMask = scar.greaterThan(0.005).or(pressed.greaterThan(0.005)).or(hem.greaterThan(0.005)).or(tracks.greaterThan(0.005));
+        const mud = !isClose ? vec3(1) : Fn(() => {
+            const res = vec3(1).toVar() as any;
+            If(mudMask, () => {
+                res.assign(mix(vec3(1), readGroundScanGrad(p.div(3.4), float(Ground.Mud), dpx.div(3.4), dpy.div(3.4)), 0.42));
+            });
+            return res;
+        })();
+        const mudDetail = (!isClose ? vec3(0, 0, 0.5) : Fn(() => {
+            const res = vec3(0, 0, 0.5).toVar() as any;
+            If(mudMask, () => {
+                res.assign(readGroundDetailGrad(p.div(3.4), float(Ground.Mud), dpx.div(3.4), dpy.div(3.4)));
+            });
+            return res;
+        })()).toVar() as any;
         //  Damp and dark in the low of it, dry crumb on the crests.
         const crumb = mix(vec3(0.082, 0.056, 0.038), vec3(0.108, 0.076, 0.052), broad) as any;
         const churned = mix(vec3(0.05, 0.034, 0.0235), crumb, smoothstep(0.12, 0.8, isHigh.add(mudDetail.z.sub(0.5).mul(0.16)))).mul(mud) as any;
@@ -420,12 +463,10 @@ export function createLand(isBare: boolean) {
         land = mix(land, churned, scar.mul(0.95));
         //  Before it is torn out it is trampled and spattered: a brown hem, in
         //  patches, with stalks showing.
-        const hem = smoothstep(0.02, 0.3, scarred.add(fine.g.sub(0.5).mul(0.3)).add(grit.g.sub(0.5).mul(0.16))).mul(step(0.01, scarred)).mul(scar.oneMinus()) as any;
         land = mix(land, mix(churned.mul(1.25), land.mul(vec3(0.6, 0.5, 0.4)), smoothstep(0.35, 0.62, grit.r)), hem.mul(0.8));
         const torn = max(scar, pressed.mul(0.85)).toVar() as any;
         //  The storm stands on it: the light is gone right under the foot.
         land = land.mul(mix(float(0.3), float(1), smoothstep(15, 33, fromFoot.add(grit.r.sub(0.5).mul(5)))));
-        const tracks = readTracks(p) as any;
         land = mix(land, mix(vec3(0.06, 0.041, 0.027), vec3(0.1, 0.07, 0.044), grit.r).mul(mud), tracks.mul(mix(float(0.4), float(0.78), smoothstep(150, 30, far))));
 
         //  The road: tar with its scan's own cracks, sealed and patched, its
@@ -435,7 +476,6 @@ export function createLand(isBare: boolean) {
         const run = isRoadZ.select(p.y, p.x) as any;
         const signed = isRoadZ.select(p.x, p.y) as any;
         const crossing = smoothstep(roadHalf + 3, roadHalf + 2, max(off.x, off.y)) as any;
-        const nearRoad = road.lessThan(roadHalf + 3.5);
         const crumble = Fn(() => {
             const res = float(0).toVar() as any;
             If(nearRoad, () => {
@@ -462,8 +502,22 @@ export function createLand(isBare: boolean) {
             land = mix(land, vec3(0.034, 0.034, 0.036), pieces.mul(0.85));
         }
         const tarUv = vec2(signed.div(3.9), run.div(3.9));
-        const tarScan = isClose ? readGroundScan(tarUv, float(Ground.Asphalt)) : vec3(1);
-        const tarDetail = (isClose ? readGroundDetail(tarUv, float(Ground.Asphalt)) : vec4(0, 0, 0.5, 1)).toVar() as any;
+        const tarDx = dFdx(tarUv).toVar() as any;
+        const tarDy = dFdy(tarUv).toVar() as any;
+        const tarScan = !isClose ? vec3(1) : Fn(() => {
+            const res = vec3(1).toVar() as any;
+            If(nearRoad, () => {
+                res.assign(readGroundScanGrad(tarUv, float(Ground.Asphalt), tarDx, tarDy));
+            });
+            return res;
+        })();
+        const tarDetail = (!isClose ? vec3(0, 0, 0.5) : Fn(() => {
+            const res = vec3(0, 0, 0.5).toVar() as any;
+            If(nearRoad, () => {
+                res.assign(readGroundDetailGrad(tarUv, float(Ground.Asphalt), tarDx, tarDy));
+            });
+            return res;
+        })()).toVar() as any;
         const tyre = max(smoothstep(0.62, 0.1, abs(side.sub(1.55))), smoothstep(0.62, 0.1, abs(side.sub(3.55)))).mul(crossing.oneMinus()) as any;
         const strip = floor(run.div(7.5));
         const patch = step(0.8, hash(vec2(strip, floor(signed.div(roadSpacing / 2).add(0.25))))).mul(step(0.3, hash(vec2(strip, step(0, signed.sub(floor(signed.div(roadSpacing).add(0.5)).mul(roadSpacing)))))));
@@ -562,15 +616,16 @@ export function createLand(isBare: boolean) {
         withAir(material);
         return material;
     };
-    const quads: { mesh: Mesh; qx: number; qz: number; half: number }[] = [];
+    const quadsByLevel: { mesh: Mesh; qx: number; qz: number; half: number }[][] = [];
     nested.forEach((sheet, level) => {
         const material = isBare ? paintBare(sheet, nested[level - 1]?.reach ?? 0, middles[level], middles[level - 1] ?? middles[0]) : paint(level, level === 0);
         materials.push(material as MeshStandardNodeMaterial);
-        if (level === 0 && !isBare) {
-            //  Split Sheet 0 into 2x2 frustum-culled quadrants to skip off-screen vertices.
+        if (!isBare) {
+            //  Split desktop sheets into 2x2 frustum-culled quadrants to skip off-screen vertices.
             const mid = Math.floor(sheet.lines.length / 2);
             const halves = [sheet.lines.slice(0, mid + 1), sheet.lines.slice(mid)] as const;
             const order = level + 10;
+            const levelQuads: { mesh: Mesh; qx: number; qz: number; half: number }[] = [];
             for (const [qi, xs] of halves.entries())
                 for (const [qj, zs] of halves.entries()) {
                     const g = new BufferGeometry();
@@ -588,23 +643,24 @@ export function createLand(isBare: boolean) {
                     const qm = new Mesh(g, material);
                     qm.receiveShadow = true;
                     qm.frustumCulled = false;
+                    //  Draw land after cars, props, and grass so hardware Early-Z rejects occluded land fragments.
                     qm.renderOrder = order;
                     group.add(qm);
-                    quads.push({
+                    levelQuads.push({
                         mesh: qm,
                         qx: (qi ? 1 : -1) * (sheet.reach * 0.5),
                         qz: (qj ? 1 : -1) * (sheet.reach * 0.5),
                         half: sheet.reach * 0.5 * 1.42 + 12,
                     });
                 }
-            meshes.push(quads[0]!.mesh);
+            quadsByLevel[level] = levelQuads;
+            meshes.push(levelQuads[0]!.mesh);
             return;
         }
         const mesh = new Mesh(makeGrid(sheet.lines), material);
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
-        //  Draw land after cars, props, and grass so hardware Early-Z rejects occluded land fragments.
-        mesh.renderOrder = level + (isBare ? 50 : 10);
+        mesh.renderOrder = level + 50;
         group.add(mesh);
         meshes.push(mesh);
     });
@@ -617,8 +673,9 @@ export function createLand(isBare: boolean) {
             if (!fine || isBare) return;
             if (!isFine && !plain) materials.push((plain = paint(0, false)));
             const target = isFine ? fine : (plain ?? fine);
-            for (const q of quads) q.mesh.material = target;
-            if (!quads.length && meshes[0]) meshes[0].material = target;
+            const firstQuads = quadsByLevel[0];
+            if (firstQuads?.length) for (const q of firstQuads) q.mesh.material = target;
+            else if (meshes[0]) meshes[0].material = target;
         },
         update(camera: PerspectiveCamera) {
             lookFrom(camera);
@@ -628,8 +685,9 @@ export function createLand(isBare: boolean) {
                 const x = Math.round(camera.position.x / stride) * stride;
                 const z = Math.round(camera.position.z / stride) * stride;
                 middles[level]?.value.set(x, z);
-                if (level === 0 && quads.length) {
-                    for (const q of quads) {
+                const levelQuads = quadsByLevel[level];
+                if (levelQuads?.length) {
+                    for (const q of levelQuads) {
                         q.mesh.position.set(x, 0, z);
                         q.mesh.visible = isInSight(x + q.qx, 0, z + q.qz, q.half);
                     }
@@ -640,8 +698,11 @@ export function createLand(isBare: boolean) {
         },
         dispose() {
             for (const material of materials) material.dispose();
-            for (const q of quads) q.mesh.geometry.dispose();
-            for (const mesh of meshes) if (!quads.length || mesh !== quads[0]?.mesh) mesh.geometry.dispose();
+            for (const [level, mesh] of meshes.entries()) {
+                const levelQuads = quadsByLevel[level];
+                if (levelQuads?.length) for (const q of levelQuads) q.mesh.geometry.dispose();
+                else mesh.geometry.dispose();
+            }
         },
     };
 }
