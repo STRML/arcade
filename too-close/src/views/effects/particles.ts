@@ -36,7 +36,8 @@ import {
     vec4,
     select,
 } from "three/tsl";
-import { readAir } from "../air";
+import { readAir, readPlainAir } from "../air";
+import { plainNodes } from "../plainly";
 import { stormUniforms } from "../storm/atmosphere";
 import { readStormNoise } from "../storm/noise";
 import { makeFresh, often } from "./send";
@@ -169,7 +170,9 @@ function makePool(most: number, isSpark: boolean): Pool {
         const lit = mix(vec3(0.42, 0.45, 0.47), vec3(1.55, 1.24, 0.86), sunSide);
         const hue = varying(drawn.x) as any;
         const dirt = mix(vec3(0.125, 0.088, 0.055), vec3(0.2, 0.2, 0.19), hue);
-        material.colorNode = readAir(dirt.mul(lit).mul(varying(drawn.y)), placeSeen);
+        const color = dirt.mul(lit).mul(varying(drawn.y)) as any;
+        material.colorNode = readAir(color, placeSeen);
+        plainNodes(material, { colorNode: readPlainAir(color, middle) });
         material.opacityNode = round.mul(alpha);
     }
     const mesh = new Mesh(geometry, material);

@@ -92,3 +92,101 @@ export function createPace(start: number, top = 3) {
         },
     };
 }
+
+/** Milliseconds a picture took over a round for the next to be drawn leaner: a phone
+ *  held to 30 a second that has room to spare takes 33.3. */
+const late = 36.5;
+/** Pictures timed together, how many are let go after a change, and how often in a row
+ *  they must come late. Past `lost` they need not come twice: a screen that turns 60 times a
+ *  second shows a picture a little late after 50. Past `far` it goes down two. */
+const stretch = 45;
+const settling = 20;
+const lost = 48;
+const far = 60;
+/** Milliseconds of the page's own work past which fewer dots do not help. */
+const worked = 27;
+
+/** How sharp a phone's picture is drawn, as a step of `most` (0 the sharpest). It goes down
+ *  while pictures keep coming late, in a round too, and never up again in a visit: a phone
+ *  that grew hot stays hot. Two steps that bring nothing are taken back. */
+export function createSharp(start: number, most: number) {
+    let step = Math.min(start, most);
+    let left = settling;
+    let sum = 0;
+    let work = 0;
+    let count = 0;
+    let slow = 0;
+    let isWork = false;
+    let isDone = false;
+    /** The time before the last change, and where it stood before what brought nothing. */
+    let before = 0;
+    let idle = 0;
+    let home = step;
+    const restart = (skip = 0) => {
+        left = skip;
+        sum = work = count = 0;
+    };
+    return {
+        get step() {
+            return step;
+        },
+        /** Whether fewer dots have nothing (left) to give. */
+        get isSpent() {
+            return isDone || isWork || step >= most;
+        },
+        /** `took` and `busy` are the milliseconds since the last picture and of the page's own work. */
+        next(took: number, busy: number, isSeen: boolean) {
+            if (isDone || (step >= most && !before)) return;
+            if (!isSeen || took > 250) return restart(settling);
+            if (left > 0) return void left--;
+            sum += took;
+            work += busy;
+            if (++count < stretch) return;
+            const mean = sum / count;
+            isWork = work / count > worked;
+            restart();
+            if (before) {
+                idle = mean > before * 0.95 ? idle + 1 : 0;
+                if (!idle) home = step;
+                before = 0;
+                if (idle > 1 && mean > late) {
+                    step = home;
+                    isDone = true;
+                    return;
+                }
+            }
+            slow = mean > late && !isWork && step < most ? slow + 1 : 0;
+            if (!slow || (slow < 2 && mean <= lost)) return;
+            before = mean;
+            slow = 0;
+            step = Math.min(most, step + (mean > far ? 2 : 1));
+            restart(settling);
+        },
+    };
+}
+
+/** Pictures of a round that say something of it. */
+const enough = 240;
+
+/** Whether a phone's next round is drawn leaner: it could not keep 30 a second
+ *  in the last one. It is found in a round and changes only between two. */
+export function createLean(isLean: boolean) {
+    let sum = 0;
+    let count = 0;
+    return {
+        get isLean() {
+            return isLean;
+        },
+        step(took: number, isRound: boolean, isSeen: boolean) {
+            if (isRound) {
+                //  Away, or stuck on something else, is not the picture's doing.
+                if (!isSeen || took > 250) return;
+                sum += took;
+                count++;
+                return;
+            }
+            if (count >= enough && sum / count > late) isLean = true;
+            sum = count = 0;
+        },
+    };
+}

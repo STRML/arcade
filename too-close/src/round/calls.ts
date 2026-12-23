@@ -6,6 +6,8 @@ export enum CallTone {
     Count = "count",
     /** The storm begins. */
     Go = "go",
+    /** To one who comes while a round runs, as the storm comes into view. */
+    Joined = "joined",
     /** A minute left, and half of one. */
     Left = "left",
     /** The last ten seconds, one by one. */
@@ -22,10 +24,14 @@ export const callsAt = [60, 30] as const;
 /** How long such a call stands, and the start's word. */
 const leftStands = 1.8;
 const goStands = 0.9;
+const joinedStands = 3;
 export const lastSeconds = 10;
 
-/** The call that stands now. `until` is seconds to the storm's start, below 0 once it blows. */
-export function readCall(phase: string, until: number): Call | undefined {
+export const readClock = (left: number) => `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`;
+
+/** The call that stands now. `until` is seconds to the storm's start, below 0 once it blows,
+ *  and `came` the seconds that were left as this page came into a storm under way. */
+export function readCall(phase: string, until: number, came = Infinity): Call | undefined {
     if (phase === RoundPhase.Ready)
         return until > 0 && until <= readySeconds ? { tone: CallTone.Count, words: String(Math.ceil(until)) } : undefined;
     if (phase !== RoundPhase.Storm) return undefined;
@@ -33,6 +39,8 @@ export function readCall(phase: string, until: number): Call | undefined {
     const left = stormSeconds + until;
     if (left <= 0) return undefined;
     if (left <= lastSeconds) return { tone: CallTone.Last, words: String(Math.ceil(left)) };
-    for (const at of callsAt) if (left <= at && left > at - leftStands) return { tone: CallTone.Left, words: `${at} seconds` };
+    if (left > came - joinedStands && left <= came) return { tone: CallTone.Joined, words: `Round running, ${readClock(left)} left` };
+    //  One line at a time: a call that began under that one is not taken up.
+    for (const at of callsAt) if (at <= came - joinedStands && left <= at && left > at - leftStands) return { tone: CallTone.Left, words: `${at} seconds` };
     return undefined;
 }

@@ -257,7 +257,7 @@ function makeOrbit(kinds: readonly Going[], isLeafy = false) {
     return mesh;
 }
 
-export function createDebris() {
+export function createDebris(isBare: boolean) {
     const makeAttribute = (count: number) => {
         const made = new InstancedBufferAttribute(new Float32Array(count * 4), 4);
         made.setUsage(often);
@@ -373,7 +373,7 @@ export function createDebris() {
         mesh.castShadow = false;
         return { mesh, values };
     };
-    const loose = makeMesh(most, false, new BoxGeometry(1, 1, 1, 3, 3, 4));
+    const loose = makeMesh(most, false, isBare ? new BoxGeometry(1, 1, 1, 2, 2, 2) : new BoxGeometry(1, 1, 1, 3, 3, 4));
     const splinter = makeMesh(splinterMost, false, new BoxGeometry(1, 1, 1, 2, 1, 1));
     const makePool = ({ values }: typeof loose, count: number) => {
         const [start, throwBy, shape, hue] = values as [InstancedBufferAttribute, InstancedBufferAttribute, InstancedBufferAttribute, InstancedBufferAttribute];

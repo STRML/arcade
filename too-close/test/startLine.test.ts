@@ -146,31 +146,40 @@ const farOf = (room: TestRoom, page: TestPage) => {
     return { far, isFacing: (-Math.sin(yaw) * dx - Math.cos(yaw) * dz) / far > 0.95 };
 };
 
-it.each([
-    ["at the first key", 12, true],
-    ["by itself, with no key at all", 21, false],
-])("puts a late friend's car back beside the storm %s", async (_, wait, hasKey) => {
+const openLate = async (loaded: boolean) => {
     const room = await open();
     const [ada] = await room.joinPages([{ name: "Ada" }]);
     await press(room, ada);
     await room.play(readySeconds + 5);
-    const bea = await room.joinPage({ name: "Bea" });
-    //  The page loads, the car stands and the storm goes on without it.
+    const bea = await room.joinPage({ name: "Bea", loaded });
+    //  Far from the storm, as a car that stands is once the storm has gone on.
     await room.runAuthoritativeSystem((step) =>
         resetCar(step, readControlled(step.world, bea.player, CarTrait)[0]!, { x: 600, z: 600, yaw: 0 }),
     );
-    await room.play(wait);
-    if (hasKey) {
-        expect(farOf(room, bea).far).toBeGreaterThan(300);
-        holdInput(bea, driving.inputs.throttle, 1);
-        await room.play(0.5);
-    }
+    return { room, bea, readPosition: () => readControlled(room.world, bea.player, CarTrait)[0]!.get(CarTrait)!.position.clone() };
+};
+
+it("puts a late friend's car back beside the storm while its page loads", async () => {
+    const { room, bea, readPosition } = await openLate(false);
+    await room.play(2);
     const { far, isFacing } = farOf(room, bea);
     expect(far).toBeGreaterThan(80);
     expect(far).toBeLessThan(130);
     expect(isFacing).toBe(true);
-    //  Once: from here on the car is the player's.
-    const was = readControlled(room.world, bea.player, CarTrait)[0]!.get(CarTrait)!.position.clone();
+    //  Not again at once: a place is good for some seconds.
+    const was = readPosition();
     await room.play(1);
-    expect(readControlled(room.world, bea.player, CarTrait)[0]!.get(CarTrait)!.position.distanceTo(was)).toBeLessThan(60);
+    expect(readPosition().distanceTo(was)).toBeLessThan(60);
+}, 60_000);
+
+it("leaves a late friend's car where it stands once their page has shown the storm, before the first key and at it", async () => {
+    const { room, bea, readPosition } = await openLate(true);
+    await room.play(0.2);
+    const from = readPosition();
+    await room.play(12);
+    expect(farOf(room, bea).far).toBeGreaterThan(300);
+    expect(readPosition().distanceTo(from)).toBeLessThan(1);
+    holdInput(bea, driving.inputs.throttle, 1);
+    await room.play(0.5);
+    expect(readPosition().distanceTo(from)).toBeLessThan(12);
 }, 60_000);

@@ -94,10 +94,11 @@ const sheets = [
     { lines: evenly(120, 50), reach: 3000, inset: 100, drop: 3, stride: 30 },
 ] as const;
 
-/** The same three for a phone, a third of the corners. */
+/** The same three for a phone, an eighth of the corners. From a car the second is a strip a
+ *  dozen dots high. */
 const bareSheets = [
-    { lines: evenly(132, 2), reach: 132, inset: 0, drop: 0, stride: 6 },
-    { lines: evenly(120, 7.5), reach: 450, inset: 15, drop: 0.5, stride: 30 },
+    { lines: closing(56, 2, 132, 17), reach: 132, inset: 0, drop: 0, stride: 6 },
+    { lines: evenly(60, 15), reach: 450, inset: 15, drop: 0.5, stride: 30 },
     { lines: evenly(66, 90), reach: 2970, inset: 100, drop: 3, stride: 90 },
 ] as const;
 
@@ -143,7 +144,7 @@ const readRaked = /*@__PURE__*/ Fn(([p]: [any]) => {
 
 /** The ground for a phone: each field's own color, its rows, the road with its lines, the torn
  *  strip and the storm's ring, all of one coat. What is broad is worked out at the corners. */
-function paintBare(sheet: { inset: number; drop: number }, inner: number, middle: any, innerMiddle: any) {
+function paintBare(sheet: { inset: number; drop: number; reach: number }, inner: number, middle: any, innerMiddle: any) {
     const material = new MeshLambertNodeMaterial();
     const flat = vec2(positionLocal.x, positionLocal.z).add(middle) as any;
     const fromInner = flat.sub(innerMiddle).abs() as any;
@@ -157,7 +158,9 @@ function paintBare(sheet: { inset: number; drop: number }, inner: number, middle
     const away = positionWorld.sub(cameraPosition) as any;
     const far = length(away).toVar() as any;
     const fine = texture3D(noise, vec3(p.x.div(7.3), 0.2, p.y.div(7.3))).toVar() as any;
-    const broad = texture3D(noise, vec3(p.x.div(27), 0.62, p.y.div(27))).r.toVar() as any;
+    //  The sheet round the camera has a corner every two metres, which holds these whole.
+    const isClose = sheet.drop === 0;
+    const broad = (isClose ? varying(texture3D(noise, vec3(flat.x.div(27), 0.62, flat.y.div(27)), 0).r) : texture3D(noise, vec3(p.x.div(27), 0.62, p.y.div(27))).r.toVar()) as any;
     const sunFlat = normalize(vec2(stormUniforms.sun.x, stormUniforms.sun.z)) as any;
     const off = readRoadOff(p) as any;
     const road = min(off.x, off.y).toVar() as any;
@@ -195,7 +198,7 @@ function paintBare(sheet: { inset: number; drop: number }, inner: number, middle
     land = mix(land, mix(vec3(0.085, 0.068, 0.05), vec3(0.15, 0.122, 0.09), broad), smoothstep(roadHalf + 1.9, roadHalf + 0.5, road.add(fine.r.sub(0.5).mul(1.5))).mul(0.94));
 
     //  Where the funnel has been, and where it stands.
-    const scarred = readScar(p) as any;
+    const scarred = (isClose ? varying(readScar(flat) as any) : readScar(p)) as any;
     const fromFoot = length(p.sub(vec2(stormUniforms.foot.x, stormUniforms.foot.y))) as any;
     const pressed = smoothstep(38, 21, fromFoot.add(broad.sub(0.5).mul(22))) as any;
     const torn = max(smoothstep(0.15, 0.6, scarred.add(fine.r.sub(0.5).mul(0.75)).mul(step(0.02, scarred))), pressed.mul(0.9)).toVar() as any;
@@ -496,7 +499,8 @@ export function createLand(isBare: boolean) {
         const mesh = new Mesh(makeGrid(sheet.lines), material);
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
-        mesh.renderOrder = level;
+        //  Bare, the land comes after what stands on it, which hides much of it.
+        mesh.renderOrder = level + (isBare ? 50 : 0);
         group.add(mesh);
         meshes.push(mesh);
     });

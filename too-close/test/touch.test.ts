@@ -5,7 +5,8 @@ import { expect, it } from "vitest";
 import { CarMode } from "../src/car/drive";
 import { readPedal } from "../src/hud/byFinger";
 import { readSlamSide } from "../src/views/duel";
-import { leastShare, readFirst, readRatio } from "../src/views/level";
+import { readDense, readFirst, readFull, sharpness } from "../src/views/level";
+import { readFirstSharp, readSharpRatio } from "../src/views/sharp";
 import type { ShownCar } from "../src/views/scene";
 
 const car = (x: number, z: number, more: Partial<ShownCar> = {}) => ({ position: new Vector3(x, 0, z), yaw: 0, mode: CarMode.Ground, ...more }) as ShownCar;
@@ -43,10 +44,28 @@ it("begins a phone on the plainest, and a computer at the level the engine began
     expect(readFirst({ held: 3, active: QualityLevel.Low, isTouch: true })).toBe(3);
 });
 
-it("never draws a phone's picture under 540 lines", () => {
-    for (const short of [320, 360, 393, 430, 590, 800]) {
-        const least = readRatio(QualityLevel.Minimum, short) * short * leastShare;
-        expect(least).toBeGreaterThan(530);
-        expect(least).toBeLessThan(550);
+it("draws a phone's own lines up to 900, and never under 540", () => {
+    for (const short of [320, 360, 393, 430]) {
+        expect(Math.round(readDense(sharpness[0], short) * short)).toBeGreaterThan(890);
+        expect(Math.round(readDense(sharpness.at(-1)!, short) * short)).toBeGreaterThan(530);
     }
+    //  A screen of fewer dots begins where the next step down would show.
+    expect([1440, 1080, 900, 899.9, 750, 480].map(readFull)).toEqual([0, 0, 0, 0, 1, 3]);
+});
+
+it("keeps every size of a phone's picture on one side of the engine's line, so no step down covers the round", () => {
+    //  At 2 and more the engine draws with other shaders: across it lies its
+    //  "Updating graphics" cover, and the controls rest for that while.
+    for (const short of [320, 360, 375, 390, 393, 412, 430])
+        for (const many of sharpness) expect(readSharpRatio(sharpness.indexOf(many), short)).toBeLessThan(2);
+    expect(readSharpRatio(3, 390)).toBe(1.38);
+});
+
+it("begins at a size whose next step down shows, whatever the phone's screen", () => {
+    for (const short of [320, 360, 375, 390, 393, 412, 430])
+        for (const dots of [2, 2.6, 3]) {
+            const first = readFirstSharp(short, dots);
+            if (first < sharpness.length - 1) expect(readSharpRatio(first + 1, short)).toBeLessThan(readSharpRatio(first, short));
+        }
+    expect([readFirstSharp(390, 3), readFirstSharp(360, 3)]).toEqual([0, 1]);
 });

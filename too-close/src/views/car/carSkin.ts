@@ -262,57 +262,6 @@ export function makeSkin(sheets: SkinSheets, neck: Any, foot: Any, fit: Fit) {
     return material;
 }
 
-/** The same skin for a phone: its paint, its lines, its number, its mud and its
- *  dents, for four looks at a sheet where the whole one takes thirty. */
-export function makeBareSkin(sheets: SkinSheets, neck: Any, foot: Any, fit: Fit) {
-    const material = new MeshLambertNodeMaterial();
-    const { normal: way, bend } = place(material, neck, foot, true);
-    const at = positionGeometry as Any;
-    const where = uv() as Any;
-    const tone = attribute("tone", "vec4") as Any;
-    const make = attribute("make", "vec4") as Any;
-    const here = (texture(sheets.lines) as Any).sample(where) as Any;
-    const down = where.y.mul(4.4) as Any;
-    const isSide = step(down, 1.45);
-    const isEnd = step(2.45, down) as Any;
-    const grime = (texture(sheets.grime) as Any).sample(readGrimeAt(at, way)) as Any;
-    const splash = readMud(at, grime);
-    const world = toWorld(way) as Any;
-    material.normalNode = transformNormalToView(world);
-    const row = readSeen(Row.Tint) as Any;
-    const panel = floor(make.x.mul(255).add(0.5)) as Any;
-    const style = row.w as Any;
-    const lum = dot(row.rgb, vec3(0.3, 0.6, 0.1)) as Any;
-    let color: Any = row.rgb.mul(mix(0.6, 0.95, grime.g));
-    const odd = style.mod(10).sub(panel).abs().lessThan(0.5).and(panel.greaterThan(0.5)).select(0.94, 0) as Any;
-    color = mix(color, style.greaterThan(9.5).select(vec3(0.34, 0.335, 0.31), vec3(0.15, 0.145, 0.14)), odd);
-    const mark = readSeen(Row.Worn).w as Any;
-    const cell = (spot: Any) => (texture(sheets.numbers) as Any).sample(vec2(mark.mod(4).add(spot.x).div(4), float(1).sub(floor(mark.div(4)).add(spot.y.oneMinus()).div(3)))).r;
-    const door = held(...fit.number);
-    const gate = held(...fit.gate);
-    const isGate = isEnd.mul(step(0, at.z)).mul(step(0.01, gate.y)) as Any;
-    const spot = mix(vec2(at.z.sub(door.x).mul(sign(at.x).negate()), at.y.sub(door.y)).div(door.z), vec2(at.x, at.y.sub(gate.x)).div(max(gate.y, 0.01)), isGate).add(0.5) as Any;
-    const ink = between(spot.x, 0, 1).mul(between(spot.y, 0, 1)).mul(max(isSide, isGate)).mul(cell(clamp(spot, 0.01, 0.99))) as Any;
-    const pale = mix(lum, style.greaterThan(9.5).select(1, 0), odd).greaterThan(0.42) as Any;
-    color = mix(color, pale.select(vec3(0.03, 0.03, 0.034), vec3(0.72, 0.69, 0.6)), ink.mul(0.9));
-    //  Where it was hit it is bare metal and black rubber.
-    const into = clamp(bend, 0, 1) as Any;
-    color = mix(color, mix(vec3(0.03, 0.028, 0.026), vec3(0.2, 0.195, 0.19), smoothstep(0.4, 0.7, grime.r)), into.mul(0.75));
-    color = mix(color, vec3(0.018, 0.018, 0.019), here.g);
-    const gap = smoothstep(0.42, 0.04, here.r) as Any;
-    const shut = mix(float(1), readShut(at, 0.9), step(0, way.x.mul(sign(at.x)).sub(0.3)).mul(step(at.y, 0.93))) as Any;
-    color = layMud(color.mul(gap.mul(0.93).oneMinus()), splash, grime).mul(shut).mul(tone.a.mul(0.6).add(0.4));
-    material.colorNode = color;
-    const facing = clamp(dot(eyeWay.negate(), world), 0, 1) as Any;
-    const clean = splash.all.oneMinus().mul(into.oneMinus()).mul(here.g.mul(0.6).oneMinus()) as Any;
-    material.emissiveNode = readMirror(reflect(eyeWay, world), float(0.25)).mul(readGloss(facing, 0.15, 0.95, 3.2)).mul(clean).mul(shut).mul(tone.a)
-        //  Its paint is what tells it from the rest: it keeps some of it in shade.
-        .add(color.mul(vec3(0.3, 0.32, 0.36)))
-        .add(color.mul(row.rgb).mul(clean).mul(ownLight * 2))
-        .add(color.mul(0.75).add(0.02).mul(vec3(1.25, 0.95, 0.7)).mul(readRim(world)));
-    return material;
-}
-
 /** Everything bolted on or sat in: rubber, metal, cloth, lamps, a driver. */
 export function makeParts(sheets: SkinSheets, neck: Any, foot: Any, fit: Fit) {
     const material = new MeshStandardNodeMaterial();

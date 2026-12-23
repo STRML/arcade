@@ -16,7 +16,7 @@ export class Receiver {
         if (this.recording) return;
         if (tone === CallTone.Count) this.mix.once(tone, { level: 0.61, priority: 4 });
         else if (tone === CallTone.Go) this.mix.once(tone, { level: 0.42, priority: 5 });
-        else if (tone === CallTone.Left) this.mix.once(tone, { level: 0.59, priority: 5 });
+        else if (tone === CallTone.Left || tone === CallTone.Joined) this.mix.once(CallTone.Left, { level: 0.59, priority: 5 });
         else if (tone === CallTone.Last) {
             // Use the clock so a late join or a skipped number keeps the same pitch.
             const elapsed = shown.stormClock - (stormSeconds - lastSeconds);

@@ -12,7 +12,7 @@ import { shown } from "../scene";
 import { stormUniforms } from "../storm/atmosphere";
 import { strikeArc } from "../storm/lightning";
 import type { createDebris } from "./debris";
-import { propShapes } from "./farm";
+import { buildBale, propShapes } from "./farm";
 import { makePropMaterial, mineAt, Stand } from "./propMaterial";
 import { isInSight, lookFrom } from "./seen";
 import { noteFoot } from "./flight";
@@ -115,12 +115,21 @@ export function createProps(debris: ReturnType<typeof createDebris>, isBare: boo
         const shape = propShapes[kind]();
         partings.set(kind, readPartings(shape));
         const isFence = kind === PropKind.Fence;
-        const herd = muster(find(kind), kind === PropKind.Pole ? thin : plain, shape, isFence ? undefined : hasFar.has(kind) ? propShapes[kind](true) : shape, isFence ? fenceReach : kind === PropKind.Bale ? baleReach : shadowReach);
+        const isOne = isBare && !isFence && !hasFar.has(kind);
+        const far = isFence || isOne ? undefined : isBare && kind === PropKind.Bale ? buildBale(true, true) : hasFar.has(kind) ? propShapes[kind](true) : shape;
+        //  Bare, nothing throws a shadow, so what looks the same near and far is one crowd.
+        const herd = muster(find(kind), kind === PropKind.Pole ? thin : plain, shape, far, isOne ? Infinity : isFence ? fenceReach : kind === PropKind.Bale ? baleReach : shadowReach);
         if (isFence) herd.near.mesh.castShadow = false;
     }
     const trees = find(PropKind.Tree).map((index) => ({ index, prop: props[index] }));
-    for (const shape of [Shape.Cottonwood, Shape.Oak, Shape.Elm, Shape.Cedar, Shape.Spruce, Shape.Willow, Shape.Dead])
-        muster(trees.flatMap(({ index, prop }) => (prop && shapeOf(prop.look, prop.x, prop.z, prop.seed) === shape ? [index] : [])), leafy, growTree(shape, false), growTree(shape, true), treeReach);
+    //  Bare, a tree is one of four: each more is two draws.
+    const like: Partial<Record<Shape, Shape>> = isBare ? { [Shape.Elm]: Shape.Oak, [Shape.Willow]: Shape.Cottonwood, [Shape.Spruce]: Shape.Cedar } : {};
+    const grownAs = (prop: (typeof props)[number]) => {
+        const shape = shapeOf(prop.look, prop.x, prop.z, prop.seed);
+        return like[shape] ?? shape;
+    };
+    for (const shape of [Shape.Cottonwood, Shape.Oak, Shape.Elm, Shape.Cedar, Shape.Spruce, Shape.Willow, Shape.Dead].filter((each) => like[each] === undefined))
+        muster(trees.flatMap(({ index, prop }) => (prop && grownAs(prop) === shape ? [index] : [])), leafy, growTree(shape, false), growTree(shape, true), treeReach);
     //  Tree lines past the land a car can reach, for the sky line.
     let beyondMesh: Mesh | undefined;
     {
@@ -234,7 +243,7 @@ export function createProps(debris: ReturnType<typeof createDebris>, isBare: boo
     /** Metres to which anything stands. */
     let view = Infinity;
     /** Metres to which a herd is drawn whole. */
-    const readReach = ({ far, reach }: { far?: Crowd; reach: number }) => (far ? reach * whole : Math.min(reach, view * 0.3));
+    const readReach = ({ far, reach }: { far?: Crowd; reach: number }) => (far || reach === Infinity ? reach * whole : Math.min(reach, view * 0.3));
     const planted = { x: Infinity, y: 0, z: 0, ax: 0, ay: 0, az: 0, fov: 0 };
     /** The next herd to plant, or their number when all stand. */
     let planting = herds.length;

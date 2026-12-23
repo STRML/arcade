@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { car, makeCarState, restControls, stepCar } from "../src/car/drive";
+import { car, CarMode, makeCarState, restControls, stepCar } from "../src/car/drive";
 import { makeStormMoment, readStorm } from "../src/storm/path";
 
 const seed = 3;
@@ -50,4 +50,20 @@ it("comes right round at top speed in under six seconds, and in four with the ha
         }
         expect(Math.abs(turned)).toBeGreaterThan(Math.PI * 2);
     }
+});
+
+it("gains no more from Boost in a jump than on the ground", () => {
+    for (let index = 0; index < 60; index++) {
+        const state = makeCarState(((index * 137) % 900) - 450, ((index * 311) % 900) - 450, index * 0.7);
+        state.velocity.set(-Math.sin(state.yaw) * car.boostTopSpeed, 9, -Math.cos(state.yaw) * car.boostTopSpeed);
+        state.position.y += 1;
+        state.mode = CarMode.Air;
+        expect(drive(state, 6, { throttle: 1, boost: true }, false)).toBeLessThan(car.boostTopSpeed + 1);
+    }
+    //  From a slower start a jump still carries the push.
+    const state = makeCarState(110, 110, 0);
+    state.velocity.set(0, 9, -20);
+    state.position.y += 1;
+    state.mode = CarMode.Air;
+    expect(drive(state, 0.8, { throttle: 1, boost: true }, false)).toBeGreaterThan(28);
 });

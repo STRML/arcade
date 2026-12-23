@@ -121,8 +121,11 @@
 .line-arrow.is-back {
     transform: scaleX(-1);
 }
-.line .line-turn:hover {
-    background: #fff;
+/* A finger leaves the look of a hover behind on what comes up under it. */
+@media (hover: hover) {
+    .line .line-turn:hover {
+        background: #fff;
+    }
 }
 .line-row-name + .line-row-speaks + .line-turn {
     margin-left: auto;
@@ -178,9 +181,11 @@
 .line-plus {
     margin-right: 0.35em;
 }
-.line .line-ask:hover {
-    color: #14110c;
-    background: #f3ead9;
+@media (hover: hover) {
+    .line .line-ask:hover {
+        color: #14110c;
+        background: #f3ead9;
+    }
 }
 .line .line-ask:focus-visible {
     outline: calc(var(--unit) * 0.3) solid #f3ead9;
@@ -238,9 +243,11 @@
     cursor: pointer;
     transition: background-color 0.12s;
 }
-:is(.line, .after) .line-button:hover {
-    color: #14110c;
-    background: #f3ead9;
+@media (hover: hover) {
+    :is(.line, .after) .line-button:hover {
+        color: #14110c;
+        background: #f3ead9;
+    }
 }
 /* The one thing to press. */
 :is(.line, .after) .line-button.is-start {
@@ -266,13 +273,32 @@
     color: #14110c;
     background: #f3ead9;
 }
-.line .line-switch.is-on:hover b {
-    color: #f3ead9;
-    background: #14110c;
+@media (hover: hover) {
+    .line .line-switch.is-on:hover b {
+        color: #f3ead9;
+        background: #14110c;
+    }
 }
 /* The final board's rows need the height. */
 .after .line-wait {
     line-height: calc(var(--unit) * 5.6);
+}
+/* Why the way back did not open stands over a phone's two buttons, which keep one row on the narrowest.
+   On a computer it stands beside them: twelve scores reach down to the buttons. */
+@media (max-aspect-ratio: 1/1) {
+    .after.is-refused.is-touch {
+        flex-wrap: wrap;
+        row-gap: 0.75rem;
+        right: calc(var(--unit) * 5);
+    }
+}
+.after.is-refused .line-wait {
+    min-width: 0;
+}
+.after.is-refused.is-touch .line-wait {
+    flex: 0 0 100%;
+    min-width: 0;
+    line-height: 1.2;
 }
 .after:not(.is-touch) .line-button.is-start {
     height: calc(var(--unit) * 5.6);
@@ -283,8 +309,10 @@
     padding: 0 calc(var(--unit) * 1.7);
     font-size: calc(var(--unit) * 1.8);
 }
-:is(.line, .after) .line-button.is-start:hover {
-    background: #fff;
+@media (hover: hover) {
+    :is(.line, .after) .line-button.is-start:hover {
+        background: #fff;
+    }
 }
 :is(.line, .after) .line-button:focus-visible {
     outline: calc(var(--unit) * 0.3) solid #f3ead9;
@@ -325,35 +353,50 @@
 
 /* By finger: nothing to press is smaller than a fingertip, and the player's
    own row has the width for its arrows. */
+:is(.line, .after).is-touch {
+    --unit: max(7.3px, min(1vw, 1.78vh));
+    --left: var(--game-inset-left, env(safe-area-inset-left, 0px));
+    --right: var(--game-inset-right, env(safe-area-inset-right, 0px));
+    --top: var(--game-inset-top, env(safe-area-inset-top, 0px));
+    --under: var(--game-inset-bottom, env(safe-area-inset-bottom, 0px));
+}
 .line.is-touch {
-    padding-left: calc(var(--unit) * 5 + var(--game-inset-left, 0px));
+    padding-left: calc(var(--unit) * 5 + var(--left));
 }
 .line.is-touch .line-crew {
-    --row: 2.75rem;
+    --row: 3rem;
+    gap: 0.5rem;
     font-size: 1.15rem;
 }
 .line.is-touch .line-crew.is-many {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     font-size: 1rem;
 }
-.line.is-touch .line-turn {
-    width: 3rem;
-    height: 100%;
+.line.is-touch .line-row-host {
+    font-size: max(0.75rem, 0.8em);
 }
 .line.is-touch .line-row.is-mine {
     order: -1;
     grid-column: 1 / -1;
+    height: 3rem;
     padding-right: 0;
+    gap: 0.5rem;
+}
+.line.is-touch .line-turn {
+    width: 3.5rem;
+    height: 100%;
 }
 .line.is-touch .line-does {
     flex-wrap: wrap;
+    gap: 0.75rem;
 }
 /* The horn stands level with the buttons, not with the words under them. */
 .line.is-touch .line-does:has(.line-choice) {
     align-items: flex-start;
 }
 :is(.line, .after).is-touch .line-button {
-    height: 2.75rem;
+    height: 3rem;
+    min-width: 3rem;
     padding: 0 1rem;
     font-size: 1.1rem;
 }
@@ -361,43 +404,99 @@
     padding: 0 2rem;
     font-size: 1.3rem;
 }
+:is(.line, .after).is-touch .line-wait {
+    font-size: 1.2rem;
+    line-height: 3rem;
+}
 @media (max-aspect-ratio: 1/1) {
+    :is(.line, .after).is-touch {
+        --unit: max(7.3px, 1.9vw);
+    }
+    .after.is-touch {
+        bottom: calc(1.5rem + var(--under));
+    }
     .line.is-touch {
-        padding-top: max(9vh, calc(4.5rem + var(--game-inset-top, 0px)), calc(var(--game-inset-top-left-height, 0px) + 0.75rem));
+        padding-top: max(9vh, calc(4.5rem + var(--top)), calc(var(--game-inset-top-left-height, 0px) + 0.75rem));
     }
     .line.is-touch .line-crew {
         width: 100%;
     }
     /* A full lobby and its buttons fit a small phone as well. */
     .line.is-touch .line-crew.is-many {
-        --row: min(2.75rem, calc(42vh / (var(--rows) / 2 + 1)));
+        --row: min(2.75rem, calc(36vh / (var(--rows) / 2 + 1)));
     }
 }
-/* A phone on its side has no height to spare. */
+/* A phone on its side has no height to spare: the name stands beside the
+   app's controls, and the others under my own row in columns. */
 @media (min-aspect-ratio: 1/1) and (max-height: 600px) {
     .line.is-touch {
-        padding-top: calc(var(--unit) * 2 + var(--game-inset-top, 0px));
-        padding-left: calc(4.75rem + var(--game-inset-left, 0px));
+        padding: calc(0.6rem + var(--top)) calc(1rem + var(--right)) calc(0.6rem + var(--under)) calc(1.25rem + var(--left));
     }
     .line.is-touch h1 {
-        margin-top: 0;
-        /* Beside the app's controls, which stand before the menu button. */
-        margin-left: var(--game-inset-top-left-width, 0px);
-        font-size: calc(var(--unit) * 6.4);
-    }
-    .line.is-touch .line-rule,
-    .line.is-touch .line-count {
-        margin-top: calc(var(--unit) * 1.2);
+        margin: 0.2rem 0 0 max(3.5rem, calc(var(--game-inset-top-left-width, 0px) - var(--left)));
+        font-size: 2.4rem;
     }
     .line.is-touch .line-rule {
-        margin-left: var(--game-inset-top-left-width, 0px);
+        margin: 0.4rem 0 0 max(3.5rem, calc(var(--game-inset-top-left-width, 0px) - var(--left)));
+        font-size: max(0.75rem, calc(var(--unit) * 1.7));
     }
-    .line.is-touch .line-crew {
-        --row: min(2.4rem, calc(54vh / (var(--rows) / 2 + 1.5)));
-        font-size: 1rem;
-        width: calc(var(--unit) * 40);
+    .line.is-touch .line-count {
+        margin-top: 0.6rem;
+        font-size: 0.875rem;
+    }
+    .line.is-touch .line-crew,
+    .line.is-touch .line-crew.is-many {
+        /* What the name, my own row and the buttons leave, by the rows. */
+        --room: calc(100dvh - 13.9rem - var(--top) - var(--under));
+        --row: clamp(1rem, calc(var(--room) / 2 - 3px), 2.4rem);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 3px;
+        margin-top: 0.4rem;
+        font-size: clamp(0.75rem, calc(var(--row) * 0.72), 1rem);
+        width: min(26rem, 60vw);
+    }
+    .line.is-touch .line-crew.is-many {
+        --row: clamp(1rem, calc(var(--room) / 4 - 3px), 2.4rem);
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .line.is-touch .line-row.is-mine {
+        margin-bottom: 5px;
+        font-size: 1.1rem;
+        border-left-width: 0.75rem;
+    }
+    .line.is-touch .line-row.is-ask {
+        grid-column: 1 / -1;
+        height: 3rem;
     }
     .line.is-touch .line-does {
-        margin-top: calc(var(--unit) * 1.2);
+        flex-wrap: nowrap;
+        margin-top: 0.6rem;
+    }
+    .line.is-touch .line-choice {
+        gap: 0.3rem;
+    }
+    /* The ways out under the right thumb: the board has the whole height. */
+    .after.is-touch {
+        left: auto;
+        right: calc(1.25rem + var(--right));
+        bottom: calc(1.25rem + var(--under));
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.75rem;
+        text-align: center;
+    }
+    .after.is-touch .line-wait {
+        min-width: 0;
+    }
+    .after.is-refused.is-touch .line-wait {
+        flex: none;
+        max-width: 13rem;
+    }
+}
+/* The browser's bars take the open places' height. */
+@media (min-aspect-ratio: 1/1) and (max-height: 330px) {
+    .line.is-touch .line-crew:has(.is-ask) .is-open,
+    .line.is-touch:has(.is-many) .line-choice > span {
+        display: none;
     }
 }

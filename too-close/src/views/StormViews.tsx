@@ -1,5 +1,5 @@
 import { useFrame, useThree } from "@react-three/fiber";
-import { useLoading, useWorld } from "@spawnite/engine";
+import { useLoading, useSettings, useWorld } from "@spawnite/engine";
 import { useEffect, useMemo, useRef } from "react";
 import {
     DirectionalLight,
@@ -12,11 +12,18 @@ import {
 } from "three/webgpu";
 import { setAir } from "./air";
 import { stepChase } from "./camera/chase";
+import { listenToMouse } from "./camera/look";
 import { sight } from "./sight";
+import { stage } from "./stage";
+import { gouges } from "./effects/gouge";
+import { grains } from "./effects/grind";
+import { skids } from "./effects/skid";
+import { setThick, soil } from "./effects/soil";
 import { softShadow } from "./car/softShadow";
 import { forFilm } from "./film";
 import { filmShadow } from "./filmShadow";
-import { createCars } from "./car/carsView";
+import { carsReady, createCars } from "./car/carsView";
+import { makeWardrobe } from "./plainly";
 import { setMirror } from "./car/mirror";
 import { createLand } from "./land/landView";
 import { stepCarEffects } from "./effects/carEffects";
@@ -30,7 +37,7 @@ import { paintTracks } from "./land/tracks";
 import { stepRing } from "./storm/ring";
 import { stepScan } from "./storm/scan";
 import "./devPilot";
-import { shown, stepShown } from "./scene";
+import { readIsDriving, shown, stepShown } from "./scene";
 import { atmosphere } from "./sky";
 import { arc, stepLightning } from "./storm/lightning";
 import { createChaseSound } from "./sound/chaseSound";
@@ -47,7 +54,7 @@ function buildScene(isBare: boolean) {
     const cars = createCars(isBare);
     const grass = createGrass(isBare);
     const clods = isBare ? undefined : createClods();
-    const debris = createDebris();
+    const debris = createDebris(isBare);
     const props = createProps(debris, isBare);
     const storm = createStorm(isBare);
     const sun = new DirectionalLight("#ffcb90", 4.6);
@@ -68,10 +75,20 @@ function buildScene(isBare: boolean) {
     sun.target = new Object3D();
     const sky = new HemisphereLight("#8a9ed0", "#3b3836", 2.9);
     root.add(props.object, ...debris.objects, puffs.mesh, sparks.mesh);
+    stage.parts = { storm: [storm.object], land: [land.object], grass: grass.objects, props: [props.object], cars: [cars.object], bits: [...debris.objects, puffs.mesh, sparks.mesh, ...(clods ? [clods.object] : [])] };
     if (import.meta.env?.DEV)
         Object.assign(window, { costDev: { props: [props.object], debris: debris.objects, puffs: [puffs.mesh], sparks: [sparks.mesh], land: [land.object], grass: grass.objects, clods: clods ? [clods.object] : [], cars: [cars.object], storm: [storm.object], sun, skips: { sky: false } } });
     root.add(land.object, ...grass.objects, ...(clods ? [clods.object] : []), cars.object, storm.object, sun, sun.target, sky, arc);
-    return { debris, sky, root, land, grass, clods, props, cars, storm, sun };
+    //  A few things are one for every level, and stand in the scene that shows.
+    const homes = [puffs.mesh, sparks.mesh, arc, skids, soil, gouges, grains.mesh].map((one) => [one, one.parent] as const);
+    const wear = makeWardrobe([sun, sky, arc]);
+    const enter = () => {
+        for (const [one, home] of homes) home?.add(one);
+        wear(root, isBare);
+    };
+    //  A car's materials are made once its file is in.
+    void carsReady.then(() => wear(cars.object, isBare));
+    return { enter, debris, sky, root, land, grass, clods, props, cars, storm, sun };
 }
 
 /** Everything the page draws of the chase, stepped once a frame in one
@@ -82,7 +99,14 @@ export function StormViews() {
     const { gl, camera, size } = useThree();
     const drawn = useLevel();
     const { isBare } = drawn;
-    const scene = useMemo(() => buildScene(isBare), [isBare]);
+    //  Each kind of scene is kept once it was made, so going back to a level shows at once.
+    const kept = useMemo(() => new Map<boolean, ReturnType<typeof buildScene>>(), []);
+    const scene = useMemo(() => {
+        const made = kept.get(isBare) ?? buildScene(isBare);
+        kept.set(isBare, made);
+        made.enter();
+        return made;
+    }, [kept, isBare]);
     useEffect(() => {
         setStormDetail(drawn.storm);
         drawing.isBare = drawn.isBare;
@@ -90,6 +114,7 @@ export function StormViews() {
         setMirror(drawn.isBare);
         setAir(drawn.view);
         setPuffShare(drawn.isBare ? 0.4 : 1);
+        setThick(drawn.thick);
         scene.grass.setShare(drawn.plants);
         scene.cars.setLevel(drawn.cars);
         scene.props.setLevel(drawn.whole, drawn.bits, drawn.view);
@@ -109,14 +134,16 @@ export function StormViews() {
         return () => {
             soundRef.current?.dispose();
             soundRef.current = undefined;
-            scene.land.dispose();
-            scene.cars.dispose();
+            for (const { land, cars } of kept.values()) [land, cars].forEach((each) => each.dispose());
+            kept.clear();
         };
-    }, [scene]);
+    }, [kept]);
+    useEffect(() => listenToMouse(readIsDriving, () => ({ speed: useSettings.getState().mouseSensitivity, isInverted: useSettings.getState().invertLook })), []);
     useFrame((_, delta) => {
         const view = camera as PerspectiveCamera;
         sight.camera = view;
         stepShown(world, delta);
+        stage.place?.(world, gl);
         stepWarm(useLoading.getState().shadersCompiled);
         stepChase(view, shown.delta);
         paintScar(shown.seed, Math.max(0, shown.stormClock));
@@ -140,7 +167,7 @@ export function StormViews() {
         const ratio = Math.min(gl.getPixelRatio(), drawn.skyRatio);
         atmosphere.setSize(size.width * ratio * drawn.sky, size.height * ratio * drawn.sky);
         setSoftness((ratio / gl.getPixelRatio()) * drawn.sky, drawn.isCoarse);
-        if (!(window as unknown as { costDev?: { skips: { sky: boolean } } }).costDev?.skips.sky) atmosphere.draw(gl as unknown as WebGPURenderer, view);
+        if (!(window as unknown as { costDev?: { skips: { sky: boolean } } }).costDev?.skips.sky && !stage.isSkyOff) atmosphere.draw(gl as unknown as WebGPURenderer, view);
     });
     return <primitive object={scene.root} />;
 }

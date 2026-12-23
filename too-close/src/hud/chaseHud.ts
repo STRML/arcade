@@ -1,7 +1,8 @@
 import { hitLoses } from "../round/leader";
+import { useLoading } from "@spawnite/engine";
 import { Vector3, type PerspectiveCamera } from "three";
 import { CarMode, liftRadius, slam } from "../car/drive";
-import { type Call, CallTone, lastSeconds, readCall } from "../round/calls";
+import { type Call, CallTone, lastSeconds, readCall, readClock } from "../round/calls";
 import { Line, paceSteps, readPaceStep, RoundPhase, stormSeconds } from "../round/roundRecord";
 import { readPaint } from "../views/car/paints";
 import { isAimedAt } from "../views/duel";
@@ -81,6 +82,8 @@ const onScreen = new Vector3();
 const boardRows = 8;
 const ranks = ["Closest", "2nd closest", "3rd closest"];
 const rankOf = (index: number) => ranks[index] ?? `${index + 1}th closest`;
+/** Page pixels from the foot up that the thumbs' controls take. */
+const thumbsTall = 210;
 /** Seconds my last run hangs over my car once I lose the spot. */
 const runLinger = 0.35;
 
@@ -98,13 +101,16 @@ export function buildHud(host: HTMLElement) {
     const board = make("chase-board", root);
     //  Under thumbs the board and the foot stand elsewhere, so the names keep
     //  clear of where they are found. Measured as they change, never in a frame.
-    const taken = { boardLeft: 0, boardFoot: 0, boardHalf: 0, footTop: 0, footHalf: 0 };
+    const taken = { boardLeft: 0, boardFoot: 0, boardHalf: 0, footTop: 0, footHalf: 0, clockFoot: 0, runTall: 0 };
     const places = new ResizeObserver(() => {
         const page = root.getBoundingClientRect();
         const list = board.getBoundingClientRect();
         const block = foot.getBoundingClientRect();
         if (list.width > 0) Object.assign(taken, { boardLeft: (list.left + list.right) / 2 - page.left, boardFoot: list.bottom - page.top, boardHalf: list.width / 2 });
         if (block.width > 0) Object.assign(taken, { footTop: block.top - page.top, footHalf: block.width / 2 });
+        const time = clock.getBoundingClientRect();
+        if (time.width > 0) taken.clockFoot = time.bottom - page.top;
+        taken.runTall = mineRun.offsetHeight || taken.runTall;
     });
     let isTouch = false;
     const rows: Row[] = [];
@@ -159,12 +165,17 @@ export function buildHud(host: HTMLElement) {
         const bar = make("chase-tool-bar", body);
         return { tool, fill: make("chase-tool-fill", bar) };
     };
+    //  For whoever has not driven yet in this round.
+    const driveTool = makeTool("WASD or arrows", "Drive");
+    let hasDriven = false;
     const slamTool = makeTool("Q  E", "Slam");
     const slideTool = makeTool("Space", "Slide");
-    setClass(slideTool.tool, "is-ready", true);
-    slideTool.fill.parentElement?.remove();
+    for (const { tool, fill } of [driveTool, slideTool]) {
+        setClass(tool, "is-ready", true);
+        fill.parentElement?.remove();
+    }
     const boostTool = makeTool("Shift", "Boost");
-    for (const each of [root, board, foot]) places.observe(each);
+    for (const each of [root, board, foot, clock, mineRun]) places.observe(each);
     const pips = new Map<unknown, Pip>();
     const tagOf = new Map<unknown, Tag>();
     const over = make("chase-over", root);
@@ -200,8 +211,20 @@ export function buildHud(host: HTMLElement) {
     };
     /** Each word lands as its sound does: once, when it changes. */
     let called = "";
+    /** Whether the loading screen was up at the last step, and the seconds that
+     *  were left as it went from a storm under way. */
+    let wasCovered = true;
+    let came = Infinity;
+    const stepCame = (left: number) => {
+        const { covered } = useLoading.getState();
+        if (wasCovered && !covered) came = shown.phase === RoundPhase.Storm && shown.stormClock > 3 ? left : Infinity;
+        else if (shown.phase !== RoundPhase.Storm) came = Infinity;
+        wasCovered = covered;
+    };
     const stepCall = (now: Call | undefined) => {
-        const word = now ? `${now.tone} ${now.words}` : "";
+        //  That one tells the time as it stands, and is one call all the while.
+        const word = !now ? "" : now.tone === CallTone.Joined ? now.tone : `${now.tone} ${now.words}`;
+        if (now?.tone === CallTone.Joined) setText(call, now.words);
         if (word === called) return;
         called = word;
         setClass(call, "is-in", !!now);
@@ -337,8 +360,8 @@ export function buildHud(host: HTMLElement) {
 
     /** On the start line everybody has a name over their truck, mine too. */
     function showOnLine(tag: Tag, car: ShownCar, away: number) {
-        const scale = Math.max(0.85, Math.min(1.3, 11 / away));
-        setStyle(tag.root, "display", place.z < 1 ? "" : "none");
+        const scale = Math.max(isTouch ? 1 : 0.85, Math.min(1.3, 11 / away));
+        setStyle(tag.root, "display", place.z < 1 && !(isTouch && size.width < size.height) ? "" : "none");
         setStyle(tag.root, "transform", `translate(${(((place.x + 1) / 2) * size.width).toFixed(1)}px, ${(((1 - place.y) / 2) * size.height).toFixed(1)}px) translate(-50%, -100%) scale(${scale.toFixed(3)})`);
         setStyle(tag.root, "--paint", readPaint(car.paint));
         setText(tag.name, car.name);
@@ -398,7 +421,11 @@ export function buildHud(host: HTMLElement) {
             const isSpeaking = speaking.has(car.entity);
             const isOn = place.z < 1 && Math.abs(place.x) < 0.97 && place.y > -0.62 && place.y < 0.97 && away < (isSpeaking ? speaksWithin : car === leader ? 130 : 62);
             //  Never over the line that says what just happened.
-            const isUnder = (shown.clock < momentUntil && place.y > 0.5 && Math.abs(place.x) < 0.42) || (place.y < footTop && Math.abs(place.x) < footWide);
+            //  A tall screen has it beside the board, right of the middle.
+            const isOnWords = shown.clock < momentUntil && (isTall && !isTouch ? place.y > 0.45 && Math.abs(place.x - 0.32) < 0.65 : place.y > 0.5 && Math.abs(place.x) < 0.42);
+            //  Nor under a thumb.
+            const isByThumb = isTouch && ((1 + place.y) / 2) * height < thumbsTall && Math.abs(place.x) > footWide;
+            const isUnder = isOnWords || isByThumb || (place.y < footTop && Math.abs(place.x) < footWide);
             //  Nor over the contact itself.
             const blow = car.shovedBy === shown.mine?.seat ? car.blowAge : shown.mine?.shovedBy === car.seat ? shown.mine.blowAge : -1;
             const isOnMine =
@@ -413,12 +440,14 @@ export function buildHud(host: HTMLElement) {
                 car.mode === CarMode.Lifted ||
                 car.slamAge < slam.windUp + 0.15 ||
                 (!isUp && nearNamed++ < 1)));
-            const scale = Math.max(car === foe ? 1.4 : 0.62, Math.min(1.15, 17 / away + 0.42));
+            //  A phone's names are never smaller than its other words.
+            const scale = Math.max(car === foe ? 1.4 : isTouch ? 1 : 0.62, Math.min(1.15, 17 / away + 0.42));
+            const lines = isTouch ? Math.max(height, 410) : height;
             //  Whole at the screen's edge too.
-            const half = height * (car === leader ? 0.12 : 0.06) * scale;
+            const half = lines * (car === leader ? 0.12 : 0.06) * scale;
             const left = Math.max(half, Math.min(width - half, ((place.x + 1) / 2) * width));
             const top = ((1 - place.y) / 2) * height;
-            const tall = height * 0.045 * scale;
+            const tall = lines * 0.045 * scale;
             //  A name that would lie on another is left out, never stacked
             //  into a tower over the cars. The one I just hit gives way only to
             //  the board, which is placed first.
@@ -427,7 +456,7 @@ export function buildHud(host: HTMLElement) {
             if (isDue === tag.isShown || tag.settledAt > shown.clock) tag.settledAt = shown.clock;
             //  Out of the picture it goes at once, and so it does at a contact.
             //  And under a name already drawn: two never print over each other.
-            const isGone = !isOn || !isClear || (blow >= 0 && blow < 0.5);
+            const isGone = !isOn || !isClear || isOnWords || (blow >= 0 && blow < 0.5);
             //  Once up it stays long enough to be read.
             if (isGone || shown.clock - tag.settledAt > (tag.isShown ? tagReads : tagWaits)) {
                 tag.isShown = isDue && !isGone;
@@ -463,9 +492,11 @@ export function buildHud(host: HTMLElement) {
         const isOn = !!mine && runLeft > 0 && mine.run >= 1 && mine.mode !== CarMode.Lifted;
         placed.length = 0;
         //  No name lies on the board.
-        const unit = Math.min(size.width / 100, size.height * 0.0178);
+        const isTall = size.width < size.height;
+        const unit = isTall ? size.width * 0.019 : Math.min(size.width / 100, size.height * 0.0178);
+        const head = isTall ? size.height * (isTouch ? 0.09 : 0.13) : unit * 6.4;
         if (isTouch) placed.push({ left: taken.boardLeft, top: taken.boardFoot, tall: taken.boardFoot, half: taken.boardHalf });
-        else placed.push({ left: unit * 10, top: unit * (6.4 + rows.length * 2.4), tall: unit * (6.4 + rows.length * 2.4), half: unit * 8.2 });
+        else placed.push({ left: unit * 10, top: head + unit * rows.length * 2.4, tall: head + unit * rows.length * 2.4, half: unit * 8.2 });
         setStyle(mineRun, "display", isOn ? "" : "none");
         if (!isOn || !mine) return;
         place.copy(mine.position);
@@ -473,9 +504,22 @@ export function buildHud(host: HTMLElement) {
         place.y += 4.5;
         place.project(camera);
         const gone = 1 - runLeft / runLinger;
-        const left = ((place.x + 1) / 2) * size.width;
-        //  Under the clock and the line that says what just happened, never on them.
-        const top = Math.max((1 - place.y) / 2 - gone * 0.06, shown.clock < momentUntil + 0.5 ? 0.36 : shown.stormClock > stormSeconds - 10.5 ? 0.33 : 0.2) * size.height;
+        const isSaid = shown.clock < momentUntil + 0.5;
+        const isLast = shown.stormClock > stormSeconds - 10.5;
+        let left = ((place.x + 1) / 2) * size.width;
+        let top = ((1 - place.y) / 2 - gone * 0.06) * size.height;
+        if (isTall) {
+            //  Under the clock and that line, beside the board where they
+            //  would meet, and whole at the edge while it lands (--pop).
+            top = Math.max(top, head + unit * ((isLast ? 16 : 10.5) + (isSaid ? 6 : 0)));
+            const half = mineRun.offsetWidth * 0.65 + unit;
+            const board = placed[0];
+            if (board && top - unit * 5 < board.top) left = Math.max(left, board.left + board.half + half);
+            left = Math.min(left, size.width - half);
+        }
+        //  Under the clock and that line, never on them.
+        //  On a low screen the words are held at 12 px, and a share of its height is too little.
+        else top = Math.max(top, (isSaid ? 0.36 : isLast ? 0.33 : 0.2) * size.height, taken.clockFoot + taken.runTall + 2);
         //  Rivals' names give way to it.
         placed.push({ left, top, tall: size.height * 0.1, half: size.height * 0.12 });
         setStyle(mineRun, "transform", `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px) translate(-50%, -100%)`);
@@ -504,7 +548,7 @@ export function buildHud(host: HTMLElement) {
     }
 
     return {
-        step(camera: PerspectiveCamera, round: { line: string; startedAt: number } | undefined, isByFinger: boolean, since: number) {
+        step(camera: PerspectiveCamera, round: { line: string; startedAt: number } | undefined, isByFinger: boolean, since: number, isSteered: boolean) {
             isTouch = isByFinger;
             passed = since;
             setClass(root, "is-touch", isTouch);
@@ -522,7 +566,8 @@ export function buildHud(host: HTMLElement) {
             stepFind(camera);
             const isStorm = shown.phase === RoundPhase.Storm;
             const left = Math.max(0, stormSeconds - Math.max(0, shown.stormClock));
-            setText(clock, `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`);
+            setText(clock, readClock(left));
+            stepCame(left);
             //  The last seconds are called out in the clock's own place (round/calls.ts).
             const isLast = isStorm && left <= lastSeconds;
             setClass(clock, "is-last", isLast);
@@ -575,7 +620,9 @@ export function buildHud(host: HTMLElement) {
             setClass(way, "is-in", mine?.mode === CarMode.Lifted && mine.modeAge > 0.35 && !mine.isBoosting);
             const isLined = !!round && round.line !== Line.Off;
             setClass(root, "is-lined", isLined);
-            stepCall(round && !isLined ? readCall(shown.phase, round.startedAt - shown.clock) : undefined);
+            hasDriven = !isLined && shown.phase !== RoundPhase.Over && (hasDriven || isSteered);
+            setStyle(driveTool.tool, "display", hasDriven ? "none" : "");
+            stepCall(round && !isLined ? readCall(shown.phase, round.startedAt - shown.clock, came) : undefined);
             if (shown.clock > momentUntil || momentUntil > shown.clock + 10) setClass(moment, "is-in", false);
             if (shown.phase === RoundPhase.Over && overFor !== shown.seed) {
                 overFor = shown.seed;

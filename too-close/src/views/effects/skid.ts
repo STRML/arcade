@@ -2,7 +2,7 @@ import { BufferAttribute, BufferGeometry, Mesh, MeshBasicNodeMaterial } from "th
 import { attribute, float, mix, smoothstep, texture, uniform, varying, vec2, vec3 } from "three/tsl";
 import { Texture } from "three";
 import { CarMode } from "../../car/drive";
-import { loadSheet } from "../car/carModel";
+import { loadGrime } from "../car/carModel";
 import { axleRear, wheelTrack } from "../car/carShape";
 import { readDrawn } from "../car/ride";
 import { press } from "../land/tracks";
@@ -35,7 +35,7 @@ function makeMarks() {
     shape.setAttribute("born", born);
     const material = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: 2 });
     const seen = varying(attribute("look", "vec4")) as Any;
-    const sheet = texture(typeof document === "undefined" ? new Texture() : loadSheet(new URL("../car/model/grime.png", import.meta.url).href, true)) as Any;
+    const sheet = texture(typeof document === "undefined" ? new Texture() : loadGrime()) as Any;
     //  Rubber lies in streaks along the way, soil in crumbs.
     const streaks = sheet.sample(vec2(seen.x.mul(0.19), seen.y.mul(0.035))) as Any;
     const crumbs = sheet.sample(vec2(seen.x.mul(0.12), seen.y.mul(0.34))) as Any;

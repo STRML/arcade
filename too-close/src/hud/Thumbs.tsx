@@ -9,7 +9,7 @@ import { shown } from "../views/scene";
 import { readPedal, tapInput } from "./byFinger";
 import "./thumbs.css";
 
-const { boost, drift, slamLeft, slamRight, steer, throttle } = driving.inputs;
+const { boost, drift, horn, slamLeft, slamRight, steer, throttle } = driving.inputs;
 
 const readMine = (world: World) => {
     const player = readLocalPlayer(world);
@@ -50,6 +50,7 @@ function Buttons() {
             if (shown.mine) tapInput(readSlamSide(shown.mine, shown.cars) < 0 ? slamLeft : slamRight);
         },
     });
+    useAction(driving.actions.honk, { onPress: () => tapInput(horn) });
     return (
         <>
             <Tap input={boost} row>
@@ -80,15 +81,15 @@ function Stick() {
         setInput(steer, push.x);
         setPedal(readPedal(push));
     }, []);
-    return <Joystick label="Steer" onSteer={onSteer} />;
+    return <Joystick label="Steer" className="thumb-stick" onSteer={onSteer} />;
 }
 
-/** A phone's controls: the stick at the left thumb, and boost, slam and slide
- *  round the right one. On the start line there are none. */
+/** A phone's controls: the stick at the left thumb, and boost, slide, slam and
+ *  the horn round the right one. On the start line there are none. */
 export function Thumbs({ isTouch, isDriving }: { isTouch: boolean; isDriving: boolean }) {
     return (
         <>
-            <TouchControls buttons={{ layout: TouchButtonLayout.Arc, primary: boost, hidden: !isDriving || !isTouch }} />
+            <TouchControls buttons={{ layout: TouchButtonLayout.Arc, primary: boost, className: "thumb-arc", hidden: !isDriving || !isTouch }} />
             {isTouch && isDriving ? (
                 <>
                     <Stick />

@@ -16,3 +16,11 @@
     --color-loading-text: #f3ead9;
     --color-loading-label: rgb(243 234 217 / 82%);
 }
+
+/*  A phone is busy for a second or two while it builds the land, and the bar
+    glides on meanwhile: the screen itself moves it, not the page. */
+@media (pointer: coarse) {
+    :root [data-loading-bar-fill]:not([data-done], [data-reduced-motion] *) {
+        transition-duration: 2.5s;
+    }
+}

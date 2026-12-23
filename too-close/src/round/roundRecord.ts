@@ -59,6 +59,8 @@ export enum After {
     Found = "found",
     /** Back to the lobby they came from. */
     Home = "home",
+    /** That way did not open: the driver chooses again, and nothing goes by itself. */
+    Refused = "refused",
 }
 
 /** The count, 5 to 1. */

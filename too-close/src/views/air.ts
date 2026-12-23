@@ -73,17 +73,28 @@ export function withAir<T extends NodeMaterial>(material: T, aloft?: any): T {
         output.a,
     );
     material.fog = false;
+    airs.set(material, { much: aloft });
     return material;
 }
+const airs = new WeakMap<object, { much?: any }>();
+/** What `withAir` was told of a material, if it wears the air at all. */
+export const aloftOf = (material: object) => airs.get(material);
 
-/** The same worked out at the corners: for a sheet whose corners stand close. */
-export function withPlainAir<T extends NodeMaterial>(material: T): T {
-    const away = positionWorld.sub(cameraPosition) as any;
+/** `color` in the air at `place`, which is worked out at the corners. */
+export function readPlainAir(color: any, place: any): any {
+    const away = place.sub(cameraPosition) as any;
     const distance = length(away) as any;
     const way = normalize(vec3(away.x, max(away.y, distance.mul(0.02)), away.z)) as any;
     const air = varying(vec4((skyBehind(way) as any).mul(mix(float(0.86), float(1), smoothstep(500, 1500, distance))), readShare(distance))) as any;
-    const dust = varying(readDust(positionWorld, distance)) as any;
-    material.outputNode = vec4(mix(mix(clamp(output.rgb, 0, 100), air.rgb, air.a), dustTint, dust), output.a);
+    const dust = varying(readDust(place, distance)) as any;
+    return mix(mix(color, air.rgb, air.a), dustTint, dust);
+}
+
+/** `withAir` worked out at the corners: for a sheet whose corners stand close. */
+export function withPlainAir<T extends NodeMaterial>(material: T, aloft?: any): T {
+    const plain = readPlainAir(clamp(output.rgb, 0, 100), positionWorld);
+    const lost = aloft && (varying(smoothstep(22, 105, length(positionWorld.sub(cameraPosition))).mul(aloft).mul(0.62)) as any);
+    material.outputNode = vec4(lost ? mix(plain, vec3(0.105, 0.1, 0.098), lost) : plain, output.a);
     material.fog = false;
     return material;
 }

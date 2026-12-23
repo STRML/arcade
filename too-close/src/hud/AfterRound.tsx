@@ -26,19 +26,22 @@ export function AfterRound({ isTouch }: { isTouch: boolean }) {
     if (!read) return null;
     const { isQuick, after, canAgain, seconds } = read;
     const isLooking = after === After.Asking || after === After.Searching;
+    const isRefused = after === After.Refused;
+    const isChoosing = isRefused || (after === After.None && seconds > 0);
     const says =
         after === After.Found ? "Players found" : after === After.Home || (after === After.None && seconds === 0) ? "Back to the lobby" : isLooking ? "Finding players" : null;
     return (
-        <div className={`after${isTouch ? " is-touch" : ""}`}>
-            {canAgain && after === After.None && seconds > 0 ? (
+        <div className={`after${isTouch ? " is-touch" : ""}${isRefused ? " is-refused" : ""}`}>
+            {isRefused ? <p className="line-wait">The way back did not open. Try again.</p> : null}
+            {canAgain && isChoosing ? (
                 <Button className="line-button is-start" onPress={() => void sendCommand(world, isQuick ? quickMatch.commands.again : rounds.commands.start, {})}>
                     Play again
                 </Button>
             ) : null}
             {says ? <p className="line-wait">{says}</p> : null}
-            {isQuick && (isLooking || (after === After.None && seconds > 0)) ? (
+            {isQuick && (isLooking || isChoosing) ? (
                 <Button className="line-button" onPress={() => void sendCommand(world, quickMatch.commands.goBack, {})}>
-                    Back to lobby{isLooking ? "" : ` ${seconds}`}
+                    Back to lobby{isLooking || isRefused ? "" : ` ${seconds}`}
                 </Button>
             ) : null}
             {!isQuick && seconds > 0 ? (

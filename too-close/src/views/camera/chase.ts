@@ -2,7 +2,8 @@ import { Matrix4, PerspectiveCamera, Quaternion, Vector3 } from "three";
 import { CarMode } from "../../car/drive";
 import { readHeight } from "../../world/land";
 import { isAimedAt } from "../duel";
-import { readDread, shown } from "../scene";
+import { readDread, readIsDriving, shown } from "../scene";
+import { applyLook, myLook, stepLook } from "./look";
 
 //  The driver's camera: low behind the car, turned part of the way toward
 //  the funnel, so the driver sees both how close it stands and who is
@@ -13,6 +14,8 @@ const state = {
     yawRate: 0,
     boom: 8,
     height: 2.6,
+    /** Metres more, to clear the roof of a truck beside the eye. */
+    lift: 0,
     fov: 60,
     /** Seconds of this boost, how far the car got away, and how the view opened. */
     boosting: 0,
@@ -55,6 +58,9 @@ const ahead = new Vector3();
 const carried = new Vector3();
 const wasCar = new Vector3();
 const toCar = new Vector3();
+/** How soon it comes down again once a rival has left its back. Slow, or it
+ *  bobs up and down each time one closes in, and the truck with it. */
+const settles = 0.35;
 /** Metres from the truck to the eye, at most: farther, it is one of many. */
 const farthest = 11.5;
 /** And while the player drives. */
@@ -117,6 +123,8 @@ export function stepChase(camera: PerspectiveCamera, seconds: number) {
     //  One slow swing round, never the truck's own zigzag: the truck turns in
     //  the picture, and the land behind it stays readable. A real turn is
     //  followed at once, so the driver sees where it goes.
+    //  Put down somewhere else, it is seen from there at once.
+    if (car.position.distanceToSquared(wasCar) > 900) state.isPlaced = false;
     const isPlacedBefore = state.isPlaced && !shown.isLined;
     if (!state.isPlaced) {
         state.yaw = heading + wantedTurn;
@@ -156,7 +164,8 @@ export function stepChase(camera: PerspectiveCamera, seconds: number) {
         const across = Math.abs(ox * ahead.z - oz * ahead.x);
         crowd = Math.max(crowd, smooth((back + 1) / 3) * smooth((12 - back) / 3) * smooth((4.6 - across) / 2.2));
     }
-    state.height += (2.15 + Math.max(crowd * 1.7, shown.clock < state.foeUntil ? 0.8 + 1 * state.trail : 0) - (shown.clock < state.preyUntil ? 0.6 * (1 - crowd) : 0) - state.height) * Math.min(1, seconds * (crowd > 0.3 ? 6 : 2));
+    const heightWanted = 2.15 + Math.max(crowd * 1.3, shown.clock < state.foeUntil ? 0.8 + 1 * state.trail : 0) - (shown.clock < state.preyUntil ? 0.6 * (1 - crowd) : 0);
+    state.height += (heightWanted - state.height) * Math.min(1, seconds * (heightWanted < state.height ? (isGrounded ? settles : 2) : crowd > 0.3 ? 4 : 2));
     //  Whoever swings at the player is in the picture before the hit lands:
     //  it eases back past that car and leans the view its way.
     for (const other of shown.cars)
@@ -198,10 +207,12 @@ export function stepChase(camera: PerspectiveCamera, seconds: number) {
     const trailing = smooth((foeBack - 0.8) / 3);
     state.trail += ((isFoe ? trailing : 0) - state.trail) * Math.min(1, seconds * 6);
     const sideWanted = foe ? foeAside * 0.32 * (1 - trailing) - state.foeSide * 2.8 * trailing : 0;
-    state.side += (sideWanted - state.side) * Math.min(1, seconds * (foe ? 3 : 2));
-    state.aside += (foeAside - state.aside) * Math.min(1, seconds * (foe ? 3 : 1.8));
+    //  An upright picture is a third as wide, so it leans less to either side.
+    const leans = camera.aspect < 1 ? 0.4 : 1;
+    state.side += (sideWanted * leans - state.side) * Math.min(1, seconds * (foe ? 3 : 2));
+    state.aside += (foeAside * leans - state.aside) * Math.min(1, seconds * (foe ? 3 : 1.8));
     const boomWanted = (foe ? foeBack * 0.5 + (isFoe ? 0.7 : 0.3) : 0) + 5.9 + pace * 0.02 + (isFlying ? 2.5 : 0) + (isThrown ? 2 : 0);
-    state.boom += (boomWanted - state.boom) * Math.min(1, seconds * 4);
+    state.boom += (boomWanted - state.boom) * Math.min(1, seconds * (isGrounded ? 1.4 : 4));
     //  On the press the car gets away for a moment, and the view opens: speed
     //  is felt here far more than it is driven.
     state.boosting = car.isBoosting && !isUp ? state.boosting + seconds : 0;
@@ -213,7 +224,7 @@ export function stepChase(camera: PerspectiveCamera, seconds: number) {
     //  It tips up as the funnel nears, so the sky fills.
     //  Risen over a crowd it looks down again, so the car stays clear of the
     //  interface.
-    wantedLook.y += 1.7 + nearShare * 0.6 - Math.max(0, state.height - 2.15) * 1.6;
+    wantedLook.y += 1.7 + nearShare * 0.6 - Math.max(0, state.height - 2.15) * 1.1;
     wantedEye.x -= ahead.z * state.side;
     wantedEye.z += ahead.x * state.side;
     wantedLook.x -= ahead.z * state.aside * 0.3;
@@ -241,7 +252,7 @@ export function stepChase(camera: PerspectiveCamera, seconds: number) {
     if (victim && state.watch > 0.01) {
         const far = wantedLook.distanceTo(wantedEye);
         ahead.copy(victim.position).sub(wantedEye).setLength(far).add(wantedEye);
-        wantedLook.lerp(ahead, 0.62 * smooth(state.watch));
+        wantedLook.lerp(ahead, 0.62 * leans * smooth(state.watch));
     }
     if (state.up > 0.001) {
         //  Outside the car on the funnel's far side, over it, looking down
@@ -287,11 +298,14 @@ export function stepChase(camera: PerspectiveCamera, seconds: number) {
         wantedLook.lerp(ahead, share);
     }
     //  Never in another truck, nor low behind its roof: it goes over it.
+    let over = 0;
     for (const other of shown.cars) {
         if (other === car || other.mode === CarMode.Lifted) continue;
         const far = Math.hypot(other.position.x - wantedEye.x, other.position.z - wantedEye.z);
-        if (far < 4.6 && other.position.y < wantedEye.y + 1) wantedEye.y = Math.max(wantedEye.y, other.position.y + 1.4 + 2.5 * smooth((4.6 - far) / 1.8));
+        if (far < 6.4 && other.position.y < wantedEye.y + 1) over = Math.max(over, other.position.y + 1.4 + 2.5 * smooth((6.4 - far) / 3.6) - wantedEye.y);
     }
+    state.lift += (over - state.lift) * Math.min(1, seconds * (over < state.lift ? (isGrounded ? settles * 2 : 6) : 9));
+    wantedEye.y += state.lift;
     if (!state.isPlaced) {
         state.eye.copy(wantedEye);
         state.look.copy(wantedLook);
@@ -339,11 +353,11 @@ export function stepChase(camera: PerspectiveCamera, seconds: number) {
             Math.max(-0.05, Math.min(0.05, car.yawRate * 0.02)) * (isGrounded ? 1 : 0),
     );
     const wantedFov = 60 + Math.min(1, pace / 34) * 8 + (isUp ? 6 : 0) + dread * (isUp ? 2 : 6);
-    state.fov += (wantedFov - state.fov) * Math.min(1, seconds * 4);
+    state.fov += (wantedFov - state.fov) * Math.min(1, seconds * (isGrounded ? 1.5 : 4));
     state.wide += ((state.boosting > 0 ? 9 : 0) - state.wide) * Math.min(1, seconds * (state.boosting > 0 ? 14 : 3.5));
     //  At the touch the view closes in, and lets go.
     const since = Math.min(car.struckAge, car.blowAge);
-    camera.fov = state.fov + state.wide - 7 * smooth(since / 0.06) * Math.max(0, 1 - since / 0.5) ** 2;
+    camera.fov = state.fov + state.wide - 3.5 * smooth(since / 0.06) * Math.max(0, 1 - since / 0.5) ** 2;
     camera.near = 0.2;
     camera.far = 7000;
     //  For a look at a car close to, in development alone.
@@ -356,6 +370,10 @@ export function stepChase(camera: PerspectiveCamera, seconds: number) {
         camera.lookAt(x, y + 0.85, z);
         camera.fov = lens.fov;
     }
+    //  In the air there is no nose to go by, and it goes home as on the road.
+    const forward = isGrounded ? -(car.velocity.x * Math.sin(car.yaw) + car.velocity.z * Math.cos(car.yaw)) : pace;
+    stepLook(myLook, seconds, readIsDriving() && state.line === 0, forward);
+    applyLook(camera, car.position, myLook);
     state.line = shown.isLined ? 1 : Math.max(0, state.line - seconds / 1.5);
     if (state.line > 0) placeOnLine(camera, smooth(state.line));
     //  A tall window sees as much to the sides as it can: a rival beside the

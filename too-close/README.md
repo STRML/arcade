@@ -2,7 +2,9 @@
 
 Everyone chases the same tornado. The closer you are, the faster you score, and the closest car scores most. Get too close and the storm throws you. So does a rival who slams you in.
 
-Friends share one room. Computer drivers fill it to eight cars and leave as people join. A private match can start without them.
+Quick play puts you straight into a storm that is already running, if one has a minute or more left. Computer drivers fill a storm to eight cars and give up their places as people join, up to twelve people.
+
+Friends share one room, and a private match can start without computer drivers. It plays on computers, tablets and phones.
 
 ## Run it
 

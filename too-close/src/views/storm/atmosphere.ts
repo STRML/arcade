@@ -93,7 +93,7 @@ const tau = Math.PI * 2;
 const u = stormUniforms;
 
 /** The strip of light under the cloud and the dark over it. */
-export const skyBehind = /*@__PURE__*/ Fn(([rd]: [any]) => {
+const makeSkyBehind = (hasDisc: boolean) => Fn(([rd]: [any]) => {
     const up = rd.y;
     const flat = normalize(vec2(rd.x, rd.z).add(1e-5));
     const sunFlat = normalize(vec2(u.sun.x, u.sun.z));
@@ -112,8 +112,11 @@ export const skyBehind = /*@__PURE__*/ Fn(([rd]: [any]) => {
     const sky = mix(cold, strip, low.mul(mix(float(0.85), float(1), toward)));
     const disc = pow(max(dot(rd, u.sun), 0), 1500).mul(16);
     const halo = pow(max(dot(rd, u.sun), 0), 22).mul(0.6);
-    return sky.add(vec3(1.0, 0.62, 0.26).mul(disc.add(halo)));
+    return sky.add(vec3(1.0, 0.62, 0.26).mul(hasDisc ? disc.add(halo) : halo));
 });
+export const skyBehind = /*@__PURE__*/ makeSkyBehind(true);
+/** Without the sun's own disc, which is too small for a net's corners to hold. */
+export const skyBroad = /*@__PURE__*/ makeSkyBehind(false);
 
 /** The open sky past the storm: the strip, with banks of broken cloud whose
  *  sun side burns. Only the sky's picture draws it, never the air. */
@@ -304,6 +307,16 @@ export function setStormDetail([march, deck]: readonly [number, number]) {
 }
 
 const historyNode = texture(new Texture());
+
+const grainyNode = texture(new Texture());
+/** One dot of the picture, as a share of it. */
+const dotSize = uniform(new Vector2());
+/** The picture with its grain taken out: four looks between its dots, which even out a jitter
+ *  that goes from dot to dot. Laid over the screen as it is, that jitter shows as a mesh. */
+const soften = /*@__PURE__*/ Fn(() => {
+    const at = (x: number, y: number) => grainyNode.sample(screenUV.add(dotSize.mul(vec2(x, y)))) as any;
+    return at(-0.5, -0.5).add(at(0.5, -0.5)).add(at(-0.5, 0.5)).add(at(0.5, 0.5)).mul(0.25);
+});
 
 const drawSky = (isBare: boolean) => Fn(() => {
     const [readFunnel, readCeiling, readOpenSky] = [makeFunnel(isBare), makeCeiling(isBare), makeOpenSky(isBare)];
@@ -540,20 +553,24 @@ export function createAtmosphere(): Atmosphere {
         });
     let front = makeTarget();
     let back = makeTarget();
+    /** Bare, what the screen is laid with. The history keeps the picture as it was drawn. */
+    const smooth = makeTarget();
+    let softener: NodeMaterial | undefined;
     const picture = texture(front.texture);
     let hasHistory = false;
     let lastBolt = 0;
     const lastEye = new Vector3();
-    const make = (isBare: boolean) => {
+    const makeFlat = (name: string, paint: any) => {
         const material = new NodeMaterial();
-        material.name = "atmosphere";
-        material.fragmentNode = (drawSky(isBare) as any)();
+        material.name = name;
+        material.fragmentNode = paint();
         material.depthTest = false;
         material.depthWrite = false;
         return material;
     };
     let isMadeBare = false;
-    let material: NodeMaterial | undefined;
+    /** The plain one and the other, each kept once made: a switch of level shows at once. */
+    const materials = new Map<boolean, NodeMaterial>();
     const quad = new QuadMesh(undefined as never);
     return {
         picture,
@@ -563,16 +580,15 @@ export function createAtmosphere(): Atmosphere {
             if (front.width === w && front.height === h) return;
             front.setSize(w, h);
             back.setSize(w, h);
+            smooth.setSize(w, h);
             hasHistory = false;
         },
         setBare(isBare) {
-            if (isBare === isMadeBare) return;
             isMadeBare = isBare;
-            material?.dispose();
-            material = undefined;
         },
         draw(renderer, camera) {
-            material ??= make(isMadeBare);
+            let material = materials.get(isMadeBare);
+            if (!material) materials.set(isMadeBare, (material = makeFlat("atmosphere", drawSky(isMadeBare))));
             quad.material = material;
             camera.updateMatrixWorld();
             u.eye.value.setFromMatrixPosition(camera.matrixWorld);
@@ -596,9 +612,19 @@ export function createAtmosphere(): Atmosphere {
             historyNode.value = front.texture;
             renderer.setRenderTarget(back);
             quad.render(renderer);
-            renderer.setRenderTarget(before);
             [front, back] = [back, front];
             picture.value = front.texture;
+            if (isMadeBare) {
+                //  Once at the picture's own size, so each dot of the screen looks once.
+                softener ??= makeFlat("atmosphere soften", soften);
+                quad.material = softener;
+                grainyNode.value = front.texture;
+                dotSize.value.set(1 / front.width, 1 / front.height);
+                renderer.setRenderTarget(smooth);
+                quad.render(renderer);
+                picture.value = smooth.texture;
+            }
+            renderer.setRenderTarget(before);
             u.before.value.multiplyMatrices(
                 camera.projectionMatrix,
                 camera.matrixWorldInverse,
@@ -608,7 +634,9 @@ export function createAtmosphere(): Atmosphere {
         dispose() {
             front.dispose();
             back.dispose();
-            material?.dispose();
+            smooth.dispose();
+            softener?.dispose();
+            for (const material of materials.values()) material.dispose();
         },
     };
 }

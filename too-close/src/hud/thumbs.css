@@ -14,3 +14,17 @@
     height: 0.32em;
     background: linear-gradient(90deg, currentcolor calc(var(--left) * 100%), rgb(255 255 255 / 25%) 0);
 }
+/* On its side a phone is held by its ends: the arc comes to where the thumb
+   rests, 3rem in from the edge and, where the screen is tall enough, the foot. */
+@media (min-aspect-ratio: 1/1) and (max-height: 600px) {
+    .thumb-arc {
+        translate: 1.75rem clamp(-1rem, calc(100dvh - 18rem - var(--game-inset-bottom, env(safe-area-inset-bottom, 0px))), 2rem);
+    }
+}
+/* Upright the engine draws the stick smaller by the screen's width. */
+@media (max-aspect-ratio: 1/1) {
+    .thumb-stick {
+        width: 7.5rem;
+        height: 7.5rem;
+    }
+}

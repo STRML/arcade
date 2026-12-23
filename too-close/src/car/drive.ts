@@ -218,6 +218,22 @@ export function placeLifted(
     return into;
 }
 
+/** Metres past the land's end where nothing leads farther out. */
+const endDepth = 24;
+/** Radians a second a car comes round there. */
+const endTurn = 1.9;
+
+/** Which way along one axis leads back to the land, or 0 on it. */
+const readWayIn = (at: number) => (Math.abs(at) > landEdge ? -Math.sign(at) : 0);
+
+/** A car's speed along one axis, with what leads off the land held back. */
+function holdIn(at: number, speed: number) {
+    const past = Math.abs(at) - landEdge;
+    if (past <= 0) return speed;
+    const most = car.boostTopSpeed * Math.max(0, 1 - past / endDepth);
+    return Math.sign(at) * Math.min(Math.sign(at) * speed, most);
+}
+
 const before = new Vector3();
 
 export function stepCar(
@@ -345,8 +361,19 @@ export function stepCar(
         //  Thrown, it comes down where it was aimed: keys pushed it back in.
         if (state.tumbleTurns === 0) {
             side += input.steer * 13 * seconds;
-            speed += (canBoost ? 15 : 4 * throttle) * seconds;
+            //  Up to what the ground gives, or hop after hop it only gets faster.
+            const push = (canBoost ? 15 : 4 * throttle) * seconds;
+            if (push < 0 || speed < car.boostTopSpeed) speed = Math.min(speed + push, Math.max(speed, car.boostTopSpeed));
         }
+    }
+    //  Past the land's end the nose comes round by itself: a phone's car drives
+    //  on with nobody at the wheel, and one that stands still cannot steer.
+    const inX = readWayIn(position.x);
+    const inZ = readWayIn(position.z);
+    if (isGrounded && (inX !== 0 || inZ !== 0) && forward.x * inX + forward.z * inZ < 0.35) {
+        const across = forward.z * inX - forward.x * inZ;
+        const way = Math.abs(across) > 0.05 ? Math.sign(across) : state.steer > 0 ? -1 : 1;
+        state.yawRate = approach(state.yawRate, way * endTurn, 9 * seconds);
     }
     state.yaw += state.yawRate * seconds;
     const vy = velocity.y;
@@ -385,12 +412,9 @@ export function stepCar(
         }
     }
 
-    //  The land's end turns a car back softly.
-    const past = Math.max(Math.abs(position.x), Math.abs(position.z)) - landEdge;
-    if (past > 0) {
-        velocity.x -= Math.sign(position.x) * past * 3 * seconds;
-        velocity.z -= Math.sign(position.z) * past * 3 * seconds;
-    }
+    //  The land's end only ever takes speed away: less and less of it leads out.
+    velocity.x = holdIn(position.x, velocity.x);
+    velocity.z = holdIn(position.z, velocity.z);
 
     position.x += velocity.x * seconds;
     position.z += velocity.z * seconds;

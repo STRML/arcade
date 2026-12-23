@@ -9,6 +9,7 @@ import {
     leaveQueue,
     MatchFoundEvent,
     Phase,
+    PlayersReturnedEvent,
     QueueJoinedEvent,
     QueueJoinRefusal,
     QueueLeaveRefusal,
@@ -31,6 +32,7 @@ import {
     type World,
 } from "@spawnite/engine/core";
 import { quick, room } from "../room";
+import { fillStorm } from "./fill";
 import { isHeld, readMaker, readSeat } from "./maker";
 import { After, findRound, isQueued, Line, overSeconds, QuickState, RoundPhase, RoundTrait, StandingTrait } from "./roundRecord";
 
@@ -180,6 +182,7 @@ function runStorm(step: AuthoritativeStep) {
     setTrait(step, round, RoundTrait, { isQuick: true, quick: QuickState.None });
     const now = readGameSeconds(step);
     const { phase, phaseAt } = round.get(RoundTrait)!;
+    fillStorm(step, readPeople(step).length);
     const isOver = phase === RoundPhase.Over;
     const carOf = (player: PlayerEntity) => readControlled(step.world, player, StandingTrait)[0];
     const read = (player: PlayerEntity) => (carOf(player)?.get(StandingTrait)?.after ?? After.None) as After;
@@ -191,7 +194,7 @@ function runStorm(step: AuthoritativeStep) {
     };
     const here = readPeople(step).filter((player) => !isHeld(player));
     const named = (ids: readonly string[]) => here.filter((player) => ids.includes(readPlayerId(player)));
-    const isFree = (player: PlayerEntity) => read(player) === After.None;
+    const isFree = (player: PlayerEntity) => read(player) === After.None || read(player) === After.Refused;
     const sendHome = (players: readonly PlayerEntity[]) => {
         if (players.length === 0) return;
         returnPlayers(step, players);
@@ -202,6 +205,8 @@ function runStorm(step: AuthoritativeStep) {
     for (const { record } of readEvents(step, QueueJoinedEvent)) if (record.reason !== null) mark(named(record.playerIds).filter((player) => read(player) === After.Asking), After.None);
     for (const { record } of readEvents(step, TicketEndedEvent)) mark(named(record.playerIds).filter((player) => read(player) === After.Searching), After.None);
     for (const { record } of readEvents(step, MatchFoundEvent)) mark(named(record.playerIds).filter((player) => read(player) !== After.Home), After.Found);
+    for (const { record } of readEvents(step, PlayersReturnedEvent))
+        mark(named(record.refused.map(({ playerId }) => playerId)).filter((player) => read(player) === After.Home), After.Refused);
     const searching = new Set<string>(readSearch(step).flatMap(({ playerIds, waitingPlayerIds }) => [...playerIds, ...waitingPlayerIds]));
     for (const player of here) {
         const after = read(player);
@@ -210,7 +215,8 @@ function runStorm(step: AuthoritativeStep) {
         if (after === After.Asking && hasTicket) mark([player], After.Searching);
         else if (after === After.Searching && !hasTicket) mark([player], After.Found);
         else if (after === After.Asking && since > answerSeconds) mark([player], After.None);
-        else if ((after === After.Found || after === After.Home) && since > moveSeconds) mark([player], After.None);
+        else if (after === After.Found && since > moveSeconds) mark([player], After.None);
+        else if (after === After.Home && since > moveSeconds) mark([player], After.Refused);
     }
 
     for (const command of readCommands(step, quickMatch.commands.again)) {
@@ -236,7 +242,7 @@ function runStorm(step: AuthoritativeStep) {
     }
     for (const command of [...readCommands(step, quickMatch.commands.search), ...readCommands(step, quickMatch.commands.cancel)])
         command.refuse("not-here");
-    if (isOver && now - phaseAt >= overSeconds) sendHome(here.filter(isFree));
+    if (isOver && now - phaseAt >= overSeconds) sendHome(here.filter((player) => read(player) === After.None));
 }
 
 const refusals = ["not-here", "not-the-maker", "round-running"] as const;

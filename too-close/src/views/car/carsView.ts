@@ -34,7 +34,7 @@ import {
 } from "three/tsl";
 import { CarMode, slam } from "../../car/drive";
 import { isOnRoad, readHeight } from "../../world/land";
-import { withAir } from "../air";
+import { withAir, withPlainAir } from "../air";
 import { makeBoosts, readBoost, stepBoost } from "../effects/boost";
 import { gouges } from "../effects/gouge";
 import { grains } from "../effects/grind";
@@ -45,8 +45,10 @@ import { stormUniforms } from "../storm/atmosphere";
 import { axleFront, axleRear, instrumentFoot, tireRadius, tireShaped, wheelTrack } from "./carShape";
 import { carRow, cornerGoes, lampGoes, most, Row, sideGoes } from "./carData";
 import { makeBatch, type Batch } from "./carBatch";
-import { loadModel, loadPlain, loadSheet } from "./carModel";
-import { makeBareSkin, makeGlass, makeParts, makeSkin, makeWheel, neckNode, type Fit } from "./carSkin";
+import { loadGrime, loadModel, loadPlain, loadSheet } from "./carModel";
+import { makeGlass, makeParts, makeSkin, makeWheel, neckNode, type Fit } from "./carSkin";
+import { barePieces, joinBare, makeBareCar } from "./bareCar";
+import { makeLampGlow } from "./lampGlow";
 import { stepMirror } from "./mirror";
 import { makeFooting } from "./footing";
 import { paints, readPaint } from "./paints";
@@ -102,11 +104,7 @@ function isBetween(far: Vector3) {
 
 const numbersWorn = ["17", "4", "88", "31", "9", "52", "66", "23", "71", "5", "40", "12"];
 /** Every car's number, white on black, four to a row. */
-function readNumbers() {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1024;
-    canvas.height = 768;
-    const pen = canvas.getContext("2d");
+function drawNumbers(pen: CanvasRenderingContext2D | null) {
     if (pen) {
         pen.fillStyle = "#000";
         pen.fillRect(0, 0, 1024, 768);
@@ -116,6 +114,12 @@ function readNumbers() {
         pen.textBaseline = "middle";
         numbersWorn.forEach((worn, index) => pen.fillText(worn, (index % 4) * 256 + 128, Math.floor(index / 4) * 256 + 142, 230));
     }
+}
+function readNumbers() {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 768;
+    drawNumbers(canvas.getContext("2d"));
     const made = new CanvasTexture(canvas);
     made.anisotropy = 8;
     return made;
@@ -123,19 +127,23 @@ function readNumbers() {
 
 const signs = ["NO BRAKES", "SOLD AS IS", "STILL RUNS", "MIND THE HAIL", "FRESH EGGS", "HAY FOR SALE", "WASH ME", "NOT INSURED"];
 /** Words on the skin, two to a row: painted signs in the first four rows,
- *  the drivers' names under them. Red is ink, green the plate behind it. */
-function makeWords() {
+ *  the drivers' names under them. Red is ink, green the plate behind it.
+ *  Bare, the numbers stand over them, so that one sheet holds all that is written. */
+function makeWords(isBare: boolean) {
     const canvas = document.createElement("canvas");
+    const from = isBare ? 768 : 0;
     canvas.width = 1024;
-    canvas.height = 1280;
+    canvas.height = from + 1280;
     const pen = canvas.getContext("2d");
+    if (isBare) drawNumbers(pen);
     const made = new CanvasTexture(canvas);
+    made.flipY = !isBare;
     made.anisotropy = 8;
     const worn: string[] = [];
     const write = (cell: number, words: string, isPlate: boolean) => {
         if (!pen) return;
         const x = (cell % 2) * 512;
-        const y = Math.floor(cell / 2) * 128;
+        const y = from + Math.floor(cell / 2) * 128;
         pen.fillStyle = "#000";
         pen.fillRect(x, y, 512, 128);
         if (isPlate) {
@@ -547,17 +555,19 @@ export let carsReady: Promise<void> = Promise.resolve();
 
 export function createCars(isBare: boolean) {
     const group = new Group();
-    const words = makeWords();
-    const sheets = { grime: loadSheet(new URL("./model/grime.png", import.meta.url).href, true), numbers: readNumbers(), words: words.texture };
+    const words = makeWords(isBare);
+    const sheets = { grime: loadGrime(), numbers: isBare ? words.texture : readNumbers(), words: words.texture };
     const cut = readCut();
     const batches: Batch[] = [];
     const add = (geometry: InstancedBufferGeometry, material: NodeMaterial, isCasting: boolean, renderOrder = 0, each = 1, like?: Batch) => {
-        const batch = makeBatch(group, geometry, like ? material : withAir(material), cut, isCasting, renderOrder, each, like?.materials);
+        const batch = makeBatch(group, geometry, like || isBare ? material : withAir(material), cut, isCasting, renderOrder, each, like?.materials);
         batches.push(batch);
         return batch;
     };
     //  One of these for each body, once its file is in.
     const kinds: Partial<Record<BodyName, Record<"skin" | "farSkin" | "close" | "far" | "inner" | "glass", Batch>>> = {};
+    //  Bare, one of these for each, with all of a truck in it.
+    const wholes: Partial<Record<BodyName, Record<"near" | "small", Batch>>> = {};
     let wheels: Batch | undefined;
     let farWheels: Batch | undefined;
     let drawn = levels.whole;
@@ -565,31 +575,53 @@ export function createCars(isBare: boolean) {
     //  nothing at all, so no shader is still being made when it is needed.
     const spare = most - 1;
     const plain = isBare ? loadPlain(new URL("./model/plain.bin", import.meta.url).href) : undefined;
+    const rubber = loadModel(new URL("./model/wheel.bin", import.meta.url).href);
+    const lamp = isBare ? makeLampGlow() : undefined;
+    if (lamp) group.add(lamp.mesh);
     carsReady = Promise.all([
         ...(Object.keys(bodies) as BodyName[]).map(async (name) => {
             const { model, lines, fit } = bodies[name];
             const { meshes, neck, mast } = await loadModel(model);
             const all = { ...sheets, lines: loadSheet(lines) };
+            const { skin, parts, far, inner, glass } = meshes;
+            const thin = await plain;
+            if (thin) {
+                const tire = (await rubber).meshes.far;
+                if (!skin || !far || !inner || !glass || !tire) throw new Error(`${model} lacks a mesh. Build it again with model/build.py.`);
+                const stand = mast ?? instrumentFoot;
+                const join = (size: "near" | "small") =>
+                    joinBare([
+                        { shape: thin(name, `skin.${size}`, skin), part: barePieces.skin },
+                        { shape: thin(name, `far.${size}`, far), part: barePieces.bolted },
+                        { shape: thin(name, `inner.${size}`, inner), part: barePieces.bolted },
+                        { shape: thin(name, `glass.${size}`, glass), part: barePieces.pane },
+                        ...[0, 1, 2, 3].map((which) => ({ shape: thin("wheel", `far.${size}`, tire), part: barePieces.wheel + which })),
+                    ], fit, stand);
+                feet[name] = mast;
+                const material = withPlainAir(makeBareCar(all, stand));
+                const near = add(join("near"), material, false);
+                wholes[name] = { near, small: add(join("small"), material, false, 0, 1, near) };
+                return;
+            }
             const about = neckNode(neck ?? [0, 0, 0]);
             const foot = neckNode(mast ?? instrumentFoot);
             feet[name] = mast;
-            const { skin, parts, far, inner, glass } = meshes;
             if (!skin || !parts || !far || !inner || !glass) throw new Error(`${model} lacks a mesh. Build it again with model/build.py.`);
             const bolted = makeParts(all, about, foot, fit);
-            const thin = await plain;
-            const near = add(thin?.(name, "skin.near", skin) ?? skin, isBare ? makeBareSkin(all, about, foot, fit) : makeSkin(all, about, foot, fit), true);
+            const near = add(skin, makeSkin(all, about, foot, fit), true);
             kinds[name] = {
                 skin: near,
-                farSkin: thin ? add(thin(name, "skin.small", skin), near.materials[0], true, 0, 1, near) : near,
-                close: add(thin?.(name, "far.near", far) ?? parts, bolted, true),
-                far: add(thin?.(name, "far.small", far) ?? far, bolted, true),
+                farSkin: near,
+                close: add(parts, bolted, true),
+                far: add(far, bolted, true),
                 //  The cabin and the underside lie in the body's own shade.
-                inner: add(thin?.(name, "inner.near", inner) ?? inner, bolted, false),
+                inner: add(inner, bolted, false),
                 //  After the funnel's veil, before the dust.
                 glass: add(glass, makeGlass(all, about, foot, fit), false, 22),
             };
         }),
-        loadModel(new URL("./model/wheel.bin", import.meta.url).href).then(({ meshes }) => {
+        rubber.then(({ meshes }) => {
+            if (isBare) return;
             const { wheel, far } = meshes;
             if (!wheel || !far) throw new Error("wheel.bin lacks a mesh. Build it again with model/build.py.");
             const which = new InstancedBufferAttribute(new Float32Array(most * 4).map((_, index) => index % 4), 1);
@@ -669,6 +701,7 @@ export function createCars(isBare: boolean) {
             for (const batch of batches) batch.begin();
             footing.begin();
             boosts.begin();
+            lamp?.begin();
             //  The lens keeps my car in view, so that way is ahead.
             ahead.set(0, 0, 0);
             if (mine) ahead.copy(mine.position).sub(stormUniforms.eye.value).normalize();
@@ -735,6 +768,12 @@ export function createCars(isBare: boolean) {
                 away.copy(car.position).sub(stormUniforms.eye.value);
                 const isSeen = isLooked || away.dot(ahead) > -20;
                 const kind = kinds[body];
+                const whole = wholes[body];
+                if (isSeen && whole) {
+                    whole[away.lengthSq() < drawn.close ** 2 ? "near" : "small"].put(index, !car.isMine && isBetween(away), false);
+                    if (burn.power + burn.kick > 0) boosts.put(index);
+                    lamp?.put(matrix, wear, color);
+                }
                 if (isSeen && kind) {
                     const isCut = !car.isMine && isBetween(away);
                     const far = away.lengthSq();
@@ -762,7 +801,7 @@ export function createCars(isBare: boolean) {
                     local.compose(placeWheel(ride, slot, at), steer, tireScale);
                     wheelMatrix.multiplyMatrices(matrix, local);
                     writeRows(index, Row.Wheels + slot * 3, wheelMatrix);
-                    if (isSeen && car.mode === CarMode.Ground && away.lengthSq() < 60 * 60) footing.put(wheelMatrix, car.yaw + (slot < 2 ? -car.steer * 0.45 : 0), car.speed);
+                    if (isSeen && !isBare && car.mode === CarMode.Ground && away.lengthSq() < 60 * 60) footing.put(wheelMatrix, car.yaw + (slot < 2 ? -car.steer * 0.45 : 0), car.speed);
                 }
             }
             weight.needsUpdate = true;
@@ -778,6 +817,7 @@ export function createCars(isBare: boolean) {
             for (const batch of batches) batch.flush();
             footing.flush();
             boosts.flush();
+            lamp?.flush();
         },
         dispose() {
             for (const batch of batches) batch.dispose();

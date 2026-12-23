@@ -1,5 +1,7 @@
 import {
+    BoxGeometry,
     BufferGeometry,
+    CircleGeometry,
     Color,
     CylinderGeometry,
     DoubleSide,
@@ -24,8 +26,10 @@ import { attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, cl
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { Crop, makePlot, readPlot } from "../../world/fields";
 import { isOnRoad, readHeight } from "../../world/land";
-import { readAir, withAir } from "../air";
-import { loadSheet } from "../car/carModel";
+import { readAir, readPlainAir, withAir } from "../air";
+import { drawing } from "../level";
+import { plainNodes, plainShape } from "../plainly";
+import { loadGrime } from "../car/carModel";
 import { stormUniforms } from "../storm/atmosphere";
 import { blowInSight, keptInSight, particleClock } from "./particles";
 import { isWarming } from "../warm";
@@ -98,11 +102,20 @@ const any = (spread: number) => (Math.random() - 0.5) * 2 * spread;
 // ---- soil and dust in the air ----
 
 const most = 760;
+/** The same while each stands for more than one. */
+const mostThick = 440;
 let share = 1;
 /** The share of all that flies which is drawn at all, for a low setting. */
 export function setSoilShare(much: number) {
     share = much;
 }
+/** How many hanging puffs one stands for, as thick as they were (level.ts). */
+let thick = 1;
+export function setThick(much: number) {
+    thick = much;
+}
+/** A puff's own round, for it leaves a square's corners empty. */
+const puffRound = 0.46;
 /** `thin`: the share of what hangs in the air that is made. What falls is all made. */
 function makeCloud(order: number, thin: number) {
     const plane = new PlaneGeometry(1, 1);
@@ -119,6 +132,13 @@ function makeCloud(order: number, thin: number) {
     }) as [InstancedBufferAttribute, InstancedBufferAttribute, InstancedBufferAttribute, InstancedBufferAttribute];
     const [birth, way, look, tint] = lists;
     for (let index = 0; index < most; index++) birth.setW(index, -1000);
+    const disc = new CircleGeometry(puffRound, 8);
+    const rounds = new InstancedBufferGeometry();
+    rounds.index = disc.index;
+    rounds.setAttribute("position", disc.getAttribute("position"));
+    ["birth", "way", "look", "tint"].forEach((name, at) => rounds.setAttribute(name, lists[at]!));
+    rounds.instanceCount = mostThick;
+    plainShape(geometry, rounds);
 
     const born = attribute("birth", "vec4") as Any;
     const going = attribute("way", "vec4") as Any;
@@ -160,7 +180,7 @@ function makeCloud(order: number, thin: number) {
     const weight = varying(heavy) as Any;
     const seenShare = varying(share) as Any;
     //  The room reads this file too, and has no pictures.
-    const sheet = texture(typeof document === "undefined" ? new Texture() : loadSheet(new URL("../car/model/grime.png", import.meta.url).href, true)) as Any;
+    const sheet = texture(typeof document === "undefined" ? new Texture() : loadGrime()) as Any;
     const spot = vec2(own.mul(7.13), own.mul(3.77)) as Any;
     const fine = sheet.sample(across.mul(vec2(0.62, 0.44)).add(spot)) as Any;
     const broad = sheet.sample(across.mul(0.16).add(spot.mul(1.7)).add(vec2(0, (varying(age) as Any).mul(0.012)))) as Any;
@@ -174,26 +194,49 @@ function makeCloud(order: number, thin: number) {
     //  Between the lens and my own car it thins, by the pixel: a wide puff
     //  beside that line would still lie over the car and whoever it touches.
     const toMine = keptInSight.sub(cameraPosition) as Any;
-    const toDust = varying(placed.sub(cameraPosition)) as Any;
-    const along = toDust.dot(toMine).div(max(toMine.dot(toMine), 1)) as Any;
-    const off = length(toDust.div(max(along, 0.05)).sub(toMine));
-    const clearing = float(1).sub(smoothstep(4.8, 1.7, off).mul(smoothstep(1.12, 0.9, along)).mul(0.82));
-    //  The same for a blow: the two in it are what there is to see.
     const toBlow = blowInSight.xyz.sub(cameraPosition) as Any;
-    const nearBlow = toDust.dot(toBlow).div(max(toBlow.dot(toBlow), 1)) as Any;
-    const offBlow = length(toDust.div(max(nearBlow, 0.05)).sub(toBlow));
-    const opened = float(1).sub(smoothstep(6, 2.8, offBlow).mul(smoothstep(1.25, 1, nearBlow)).mul(blowInSight.w));
+    const readClearing = (toDust: Any): Any => {
+        const along = toDust.dot(toMine).div(max(toMine.dot(toMine), 1)) as Any;
+        const off = length(toDust.div(max(along, 0.05)).sub(toMine));
+        const clearing = float(1).sub(smoothstep(4.8, 1.7, off).mul(smoothstep(1.12, 0.9, along)).mul(0.82));
+        //  The same for a blow: the two in it are what there is to see.
+        const nearBlow = toDust.dot(toBlow).div(max(toBlow.dot(toBlow), 1)) as Any;
+        const offBlow = length(toDust.div(max(nearBlow, 0.05)).sub(toBlow));
+        return clearing.mul(float(1).sub(smoothstep(6, 2.8, offBlow).mul(smoothstep(1.25, 1, nearBlow)).mul(blowInSight.w)));
+    };
     //  What hangs right before the lens is a veil over all of it, so it goes first.
-    const fade = varying(drawn.z.mul(smoothstep(0, 0.05, share)).mul(select(isHeavy, smoothstep(1, 0.8, share), pow(share.oneMinus(), 1.3))).mul(smoothstep(mix(float(4), float(1.2), heavy), mix(float(11), float(9), heavy), reach))) as Any;
+    const fadeNow = drawn.z.mul(smoothstep(0, 0.05, share)).mul(select(isHeavy, smoothstep(1, 0.8, share), pow(share.oneMinus(), 1.3))).mul(smoothstep(mix(float(4), float(1.2), heavy), mix(float(11), float(9), heavy), reach)) as Any;
+    const fade = varying(fadeNow) as Any;
     //  Round like a cloud, lit from the low sun's side.
     const facing = normalize((varying(wide) as Any).mul(across.x).add((varying(long) as Any).mul(across.y)).mul(2).sub(normalize(varying(fromEye)).mul(0.55))) as Any;
     const relief = mix(broad.g, fine.g, 0.45).sub(0.5) as Any;
     const lit = clamp(facing.dot(stormUniforms.sun).mul(0.55).add(0.42).add(facing.y.mul(0.2)).add(relief.mul(1.05)), 0, 1) as Any;
     const light = mix(vec3(0.4, 0.42, 0.46), vec3(1.75, 1.32, 0.88), lit) as Any;
-    material.colorNode = readAir(hue.rgb.mul(light).mul(mix(float(1), fine.r.mul(0.9).add(0.55), weight)), varying(placed));
+    const color = hue.rgb.mul(light).mul(mix(float(1), fine.r.mul(0.9).add(0.55), weight)) as Any;
+    material.colorNode = readAir(color, varying(placed));
     //  It thins out toward the ground it lies on, or the ground would cut it.
     const settled = smoothstep(0.02, 0.5, (varying(placed) as Any).y.sub(hue.w)) as Any;
-    material.opacityNode = mix(soft.mul(settled), solid, weight).mul(fade).mul(clearing).mul(opened);
+    material.opacityNode = mix(soft.mul(settled), solid, weight).mul(fade).mul(readClearing(varying(placed.sub(cameraPosition))));
+    plainNodes(material, paintPlainly());
+    /** One look at the sheet, and the light and the clearing worked out at the corners. */
+    function paintPlainly() {
+        const flat = positionGeometry.xy as Any;
+        const seen = sheet.sample(varying(flat.mul(vec2(0.5, 0.38)).add(spot))) as Any;
+        const from = varying(flat) as Any;
+        const out = length(from).mul(2) as Any;
+        const lumps = seen.r.mul(0.62).add(seen.g.mul(0.65)).add(out.oneMinus().mul(0.95)).sub(0.62).sub(seenShare.mul(0.62)) as Any;
+        const whole = smoothstep(0, varying(mix(float(0.2), float(0.55), share)), lumps).mul(0.62).add(smoothstep(-0.6, 0.35, lumps).mul(0.38)).mul(smoothstep(puffRound * 2, 0.55, out)).mul(seenShare.mul(0.2).oneMinus()) as Any;
+        const hung = smoothstep(0.98, 0.1, out.add(seen.g.sub(0.5).mul(1.6))).mul(smoothstep(puffRound * 2, 0.66, out)) as Any;
+        const eyeward = fromEye.div(max(reach, 0.01)).mul(0.55) as Any;
+        const face = wide.mul(flat.x).add(long.mul(flat.y)).mul(2).sub(eyeward).mul(1.2) as Any;
+        const sunned = varying(face.dot(stormUniforms.sun).mul(0.55).add(0.42).add(face.y.mul(0.2))) as Any;
+        const shone = mix(vec3(0.4, 0.42, 0.46), vec3(1.75, 1.32, 0.88), clamp(sunned.add(seen.g.sub(0.5).mul(1.05)), 0, 1)) as Any;
+        const own = hue.rgb.mul(shone).mul(mix(float(1), seen.r.mul(0.9).add(0.55), weight)) as Any;
+        return {
+            colorNode: readPlainAir(own, placed),
+            opacityNode: mix(hung.mul(settled), whole, weight).mul(varying(fadeNow.mul(readClearing(placed.sub(cameraPosition))))),
+        };
+    }
     const mesh = new Mesh(geometry, material);
     mesh.frustumCulled = false;
     mesh.renderOrder = order;
@@ -204,15 +247,16 @@ function makeCloud(order: number, thin: number) {
         mesh,
         add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, heavy: number, alpha: number, color: readonly [number, number, number], early = 0.0005, ground = -1000) {
             const isHanging = heavy < 0.2;
-            if (Math.random() > (isHanging ? share * thin : share)) return;
+            const stoodFor = isHanging ? thick : 1;
+            if (Math.random() > (isHanging ? share * thin : share) / stoodFor) return;
             const shade = 0.75 + Math.random() * 0.5;
             //  Born `early`, it stands there whole in its first picture.
             birth.setXYZW(next, x, y, z, particleClock.value - early);
             way.setXYZW(next, vx, vy, vz, life);
-            look.setXYZW(next, size, heavy, isHanging ? alpha * 0.8 : alpha, Math.random());
+            look.setXYZW(next, size, heavy, isHanging ? (stoodFor > 1 ? 1 - (1 - alpha * 0.8) ** stoodFor : alpha * 0.8) : alpha, Math.random());
             tint.setXYZW(next, color[0] * shade, color[1] * shade, color[2] * shade, ground);
             fresh.note(next);
-            next = (next + 1) % most;
+            next = (next + 1) % (thick > 1 ? mostThick : most);
             until = Math.max(until, particleClock.value + life);
         },
         flush() {
@@ -412,8 +456,8 @@ function makePieces(geometry: BufferGeometry, material: MeshStandardNodeMaterial
     };
 }
 
-function makeLump() {
-    const shape = new IcosahedronGeometry(1, 2);
+function makeLump(fine: number) {
+    const shape = new IcosahedronGeometry(1, fine);
     const at = shape.getAttribute("position");
     for (let index = 0; index < at.count; index++) {
         const [x, y, z] = [at.getX(index), at.getY(index), at.getZ(index)];
@@ -465,7 +509,9 @@ const cloud = makeCloud(25, 0.45);
 const trail = makeCloud(24, 0.5);
 const lumpSkin = plain(0.97);
 lumpSkin.colorNode = vec3(1).mul(smoothstep(-1, 1, (positionLocal as Any).y.add((positionLocal as Any).x.mul(0.4))).mul(0.6).add(0.55)) as Any;
-const lumps = makePieces(makeLump(), lumpSkin, 420, 0.5, 0.36, 0.25);
+const wholeLump = makeLump(2);
+plainShape(wholeLump, makeLump(0));
+const lumps = makePieces(wholeLump, lumpSkin, 420, 0.5, 0.36, 0.25);
 const tufts = makePieces(makeTuft(), plain(0.9, DoubleSide), 200, 0.12, 0.12, 1.4);
 const shard = new BufferGeometry();
 shard.setAttribute("position", new Float32BufferAttribute([-0.5, -0.3, 0, 0.6, -0.2, 0, 0.05, 0.6, 0], 3));
@@ -509,13 +555,54 @@ const creased = sin(onPanel.x.mul(9).add(onPanel.y.mul(14))).mul(0.16).add(0.62)
 panelSkin.colorNode = select(frontFacing, vec3(mix(creased, 0.12, caked)), vec3(0.1)) as Any;
 const panels = makePieces(sheet, panelSkin, 8, 0.05, 0.38, 0.3);
 
+/** Bare, what is lost off a car is one draw of plain boxes, each laid where its own piece would lie. */
+const small = [strips, mirrors, panels, ...Object.values(luggage)];
+const boxes = new InstancedMesh(new BoxGeometry(1, 1, 1), plain(0.6), 96);
+boxes.instanceMatrix.setUsage(often);
+boxes.instanceColor = new InstancedBufferAttribute(new Float32Array(96 * 3).fill(1), 3);
+boxes.frustumCulled = false;
+boxes.visible = false;
+withAir(boxes.material as MeshStandardNodeMaterial);
+const sides = small.map(({ mesh }) => {
+    mesh.geometry.computeBoundingBox();
+    const { min, max } = mesh.geometry.boundingBox!;
+    return { wide: max.clone().sub(min), middle: max.clone().add(min).multiplyScalar(0.5) };
+});
+function boxUp(isBare: boolean) {
+    let to = 0;
+    if (isBare)
+        for (const [index, { mesh }] of small.entries()) {
+            const { wide, middle } = sides[index]!;
+            const from = mesh.instanceMatrix.array;
+            mesh.visible = false;
+            for (let each = 0; each < mesh.count && to < 96; each++, to++) {
+                const [at, into] = [each * 16, to * 16];
+                const place = boxes.instanceMatrix.array;
+                for (let part = 0; part < 4; part++) {
+                    const [x, y, z] = [from[at + part]!, from[at + 4 + part]!, from[at + 8 + part]!];
+                    place[into + part] = x * wide.x;
+                    place[into + 4 + part] = y * wide.y;
+                    place[into + 8 + part] = z * wide.z;
+                    place[into + 12 + part] = from[at + 12 + part]! + x * middle.x + y * middle.y + z * middle.z;
+                }
+                for (let part = 0; part < 3; part++) boxes.instanceColor!.array[to * 3 + part] = mesh.instanceColor!.array[each * 3 + part]!;
+            }
+        }
+    boxes.visible = to > 0;
+    if (!to) return;
+    boxes.count = to;
+    boxes.instanceMatrix.needsUpdate = true;
+    boxes.instanceColor!.needsUpdate = true;
+}
+
 const pools = [lumps, tufts, shards, strips, mirrors, panels, ...Object.values(luggage)];
 /** Everything here that is drawn. The cars' group holds it (car/carsView.ts). */
 export const soil = new Group();
-soil.add(cloud.mesh, trail.mesh, ...pools.map((pool) => pool.mesh));
+soil.add(boxes, cloud.mesh, trail.mesh, ...pools.map((pool) => pool.mesh));
 
 export function stepSoil(seconds: number) {
     for (const pool of pools) pool.step(seconds);
+    boxUp(drawing.isBare);
     cloud.flush();
     trail.flush();
 }

@@ -1,4 +1,6 @@
+import { runAfterLoadingScreen } from "@spawnite/engine";
 import { forFilm } from "../film";
+import { isPhone } from "../phone";
 import { DataArrayTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, RGBAFormat, UnsignedByteType } from "three";
 import { float, int, texture, vec3 } from "three/tsl";
 
@@ -24,7 +26,7 @@ export enum Build {
     Bark = 6,
 }
 
-function load(file: string, size: number, layers: number) {
+function load(file: string, size: number, layers: number, canWait = false) {
     const data = new Uint8Array(size * size * layers * 4).fill(128);
     const made = new DataArrayTexture(data, size, size, layers);
     made.format = RGBAFormat;
@@ -36,7 +38,7 @@ function load(file: string, size: number, layers: number) {
     made.generateMipmaps = true;
     made.anisotropy = forFilm(16, 8);
     made.needsUpdate = true;
-    if (typeof createImageBitmap === "function" && typeof document !== "undefined")
+    const read = () =>
         void fetch(`${import.meta.env.BASE_URL}assets/${file}`)
             .then((answer) => answer.blob())
             .then((blob) => createImageBitmap(blob, { colorSpaceConversion: "none" }))
@@ -51,13 +53,18 @@ function load(file: string, size: number, layers: number) {
                 made.needsUpdate = true;
             })
             .catch((reason: unknown) => console.error(`${file} did not load`, reason));
+    if (typeof createImageBitmap === "function" && typeof document !== "undefined") {
+        if (canWait) runAfterLoadingScreen(read);
+        else read();
+    }
     return made;
 }
 
-const ground = load("land-ground.webp", 1024, 6);
-const groundDetail = load("land-ground-detail.webp", 1024, 6);
+const ground = isPhone ? load("land-ground-small.webp", 512, 6) : load("land-ground.webp", 1024, 6);
+//  The plainest level reads the slopes in the ruts alone, once there are any.
+const groundDetail = isPhone ? load("land-ground-detail-small.webp", 512, 6, true) : load("land-ground-detail.webp", 1024, 6);
 const build = load("land-build.webp", 512, 7);
-const buildDetail = load("land-build-detail.webp", 512, 7);
+const buildDetail = load("land-build-detail.webp", 512, 7, isPhone);
 
 const readColor = (from: DataArrayTexture, uv: any, layer: any): any => {
     const held = (texture(from, uv) as any).depth(int(layer)).rgb;

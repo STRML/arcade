@@ -1,5 +1,7 @@
-import { expect, it } from "vitest";
-import { createPace, type PaceMoment } from "../src/views/pace";
+import { describe, expect, it } from "vitest";
+import { isDue } from "../src/views/beat";
+import { sharpness } from "../src/views/level";
+import { createLean, createPace, createSharp, type PaceMoment } from "../src/views/pace";
 
 //  The share of the finest level's card time each one takes, as measured
 //  beside the storm.
@@ -89,4 +91,116 @@ it("times that swing and still fall do not send a good card down", () => {
     for (let at = 0; at < 400; at++) pace.step({ took: 30, card: noisy[at] ?? calmed[at % calmed.length]!, sharp: 1, isSeen: true });
     expect(pace.rung).toBe(2);
     expect(pace.isSettled).toBe(true);
+});
+
+describe("a leaner round for a phone that fell behind", () => {
+    const round = (lean: ReturnType<typeof createLean>, took: number, pictures: number) => {
+        for (let each = 0; each < pictures; each++) lean.step(took, true, true);
+    };
+    it("changes nothing while the round runs, and the next one is leaner", () => {
+        const lean = createLean(false);
+        round(lean, 45, 2000);
+        expect(lean.isLean).toBe(false);
+        lean.step(33, false, true);
+        expect(lean.isLean).toBe(true);
+    });
+    it("stays whole where 30 a second held", () => {
+        const lean = createLean(false);
+        round(lean, 33.4, 3000);
+        lean.step(33, false, true);
+        expect(lean.isLean).toBe(false);
+    });
+    it("takes no word from a page looked away from, one long stop or a few pictures", () => {
+        const lean = createLean(false);
+        for (let each = 0; each < 900; each++) lean.step(100, true, false);
+        lean.step(4000, true, true);
+        round(lean, 60, 100);
+        lean.step(33, false, true);
+        expect(lean.isLean).toBe(false);
+    });
+});
+
+/** The gaps between the pictures drawn on a screen that turns every `turn(at)` ms, held to `cap`. */
+function beatOn(turn: (at: number) => number, cap: number | null, long = 6000) {
+    const gaps: number[] = [];
+    let last = 0;
+    for (let now = 0; now < long; now += turn(now)) {
+        if (!isDue(now, last, cap)) continue;
+        gaps.push(now - last);
+        last = now;
+    }
+    return gaps.slice(1);
+}
+
+it.each([60, 90, 120, 144, 240])("draws an even 30 a second on a screen of %i", (rate) => {
+    const gaps = beatOn(() => 1000 / rate, 30);
+    expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(0.01);
+    expect(1000 / gaps[0]!).toBeGreaterThan(28);
+    expect(1000 / gaps[0]!).toBeLessThan(31);
+});
+
+it("keeps an even 30 on a screen that goes from 120 turns to 60 and back", () => {
+    const gaps = beatOn((now) => (now >= 3000 && now < 6000 ? 1000 / 60 : 1000 / 120), 30, 9000);
+    //  Only the picture at each change may wait half a turn of the slow screen more.
+    expect(gaps.filter((gap) => Math.abs(gap - 1000 / 30) > 0.01).length).toBeLessThanOrEqual(2);
+    expect(Math.min(...gaps)).toBeGreaterThan(29);
+    expect(Math.max(...gaps)).toBeLessThan(42);
+});
+
+it("draws every turn with no limit, and every second of 120 at 60", () => {
+    expect(beatOn(() => 1000 / 60, null).every((gap) => gap < 17)).toBe(true);
+    expect(beatOn(() => 1000 / 120, 60).every((gap) => gap > 16 && gap < 17)).toBe(true);
+});
+
+/** Shows pictures on a phone that needs `needs(lines, seconds)` ms for one and is held to 30. */
+function look(needs: (lines: number, seconds: number) => number, seconds: number, { start = 0, busy = 11 } = {}) {
+    const sharp = createSharp(start, sharpness.length - 1);
+    const seen = [sharp.step];
+    let at = 0;
+    while (at < seconds * 1000) {
+        const took = Math.max(33.3, needs(sharpness[sharp.step]!, at / 1000));
+        at += took;
+        sharp.next(took, busy, true);
+        if (seen.at(-1) !== sharp.step) seen.push(sharp.step);
+    }
+    return { seen, at: sharpness[sharp.step] };
+}
+
+describe("a phone's sharpness", () => {
+    //  A fixed part, and one that goes with the dots.
+    const phone = (full: number) => (lines: number) => 7 + (full - 7) * (lines / 900) ** 2;
+
+    it("stays whole on a phone that holds it", () => {
+        expect(look(phone(23), 200).seen).toEqual([0]);
+        expect(look(phone(33), 200).seen).toEqual([0]);
+    });
+    it("comes to what a slower phone holds, within seconds, and stays there", () => {
+        for (const full of [38, 45, 60, 80]) {
+            const { at } = look(phone(full), 20);
+            expect(phone(full)(at!), `${full}`).toBeLessThan(36.5);
+            expect(look(phone(full), 200).at).toBe(at);
+        }
+    });
+    it("goes down as the phone grows hot, a step at a time", () => {
+        const { seen } = look((lines, seconds) => phone(23)(lines) * (1 + seconds / 200), 200);
+        expect(seen).toEqual([0, 1]);
+    });
+    it("leaves the size alone when the page's own work is late, and takes back what brings nothing", () => {
+        expect(look(() => 60, 60, { busy: 50 }).seen).toEqual([0]);
+        expect(look(() => 41, 60).seen).toEqual([0, 1, 2, 0]);
+        expect(look(() => 60, 60).seen).toEqual([0, 1, 2, 0]);
+    });
+    it("says that fewer dots have nothing to give when the page's own work is what is late", () => {
+        const sharp = createSharp(0, 3);
+        for (let at = 0; at < 100; at++) sharp.next(50, 11, true);
+        expect(sharp.isSpent).toBe(false);
+        for (let at = 0; at < 100; at++) sharp.next(50, 45, true);
+        expect(sharp.isSpent).toBe(true);
+    });
+    it("is not moved by one long wait, nor by the page being away", () => {
+        const sharp = createSharp(0, 4);
+        for (let at = 0; at < 900; at++) sharp.next(at % 60 === 0 ? 120 : 33.3, 12, true);
+        for (let at = 0; at < 300; at++) sharp.next(60, 12, false);
+        expect(sharp.step).toBe(0);
+    });
 });

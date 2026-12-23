@@ -2,19 +2,23 @@ import { DeviceClass, Game, QualityLevel, Scene } from "@spawnite/engine";
 import { game } from "../game";
 import { Play } from "../scenes/Play";
 import { isFilm } from "../views/film";
-import { leastShare, pickStart, readDots, readHeld, readRatio, rungs } from "../views/level";
+import { keepBeat } from "../views/beat";
+import { pickStart, readDots, readHeld, readRatio, readShort, rungs } from "../views/level";
+import { firstSharp, readSharpRatio } from "../views/sharp";
 
 const query = new URLSearchParams(location.search);
 const wantsTools = query.has("tools");
 //  A recording holds its size, whatever it costs.
-const isSteady = query.has("steady");
+const isSteady = query.has("steady") || query.has("probe");
 const isTouch = window.matchMedia?.("(pointer: coarse)").matches ?? false;
 /** A computer draws every dot of its screen at every level, and the levels save
  *  elsewhere. A phone's screen has far more dots than its card can fill. */
 const most = (phone: number) => (isTouch ? phone : 4);
 
 /** A phone's picture is sized by its lines: its page's pixels are few and its dots many. */
-const short = Math.min(window.innerWidth, window.innerHeight);
+const short = isTouch ? readShort() : 0;
+
+if (isTouch && !isFilm) keepBeat();
 
 export const app = (
     <Game
@@ -22,7 +26,7 @@ export const app = (
         defaultVolumes={isFilm ? undefined : { voiceVolume: 150 }}
         quality={{
             levels: {
-                [QualityLevel.Minimum]: { pixelRatio: most(readRatio(QualityLevel.Minimum, short)), multisampling: 0 },
+                [QualityLevel.Minimum]: { pixelRatio: most(readSharpRatio(firstSharp)), multisampling: 0 },
                 [QualityLevel.Low]: { pixelRatio: most(readRatio(QualityLevel.Low, short)) },
                 [QualityLevel.Medium]: { pixelRatio: most(readRatio(QualityLevel.Medium, short)) },
                 //  A film is High to the engine, with twice its samples.
@@ -37,8 +41,14 @@ export const app = (
             },
             //  The levels above already say how many dots are drawn.
             startPixelRatio: { [DeviceClass.Computer]: Infinity, [DeviceClass.Touch]: Infinity },
-            dynamicResolution: { enabled: isTouch && !isSteady && !isFilm, minimumScale: leastShare },
+            //  A phone keeps its own even 30 (views/beat.ts); null is the engine's word for no limit.
+            startFrameRateCap: () => (isTouch ? null : undefined),
+            //  The engine's own way down reads the card's time, which a phone held to 30 stretches
+            //  by slowing its card. Ours goes by pictures that come late (pace.ts).
+            dynamicResolution: { enabled: false, minimumScale: 0.9 },
         }}
+        //  A phone's first load, measured slowed four times; the engine counts a phone's half as long again.
+        loadingTimes={isTouch ? { assetsSeconds: 3, shadersSeconds: 4 } : undefined}
         devtools={wantsTools ? () => import("./devtools") : undefined}
     >
         <Scene name="play" component={Play} />

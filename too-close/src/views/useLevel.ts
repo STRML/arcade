@@ -3,12 +3,18 @@ import { QualityLevel, useActiveQualityLevel, useCoarsePointer, useLoading, useQ
 import { useMemo, useRef, useState } from "react";
 import type { WebGPURenderer } from "three/webgpu";
 import { findRound, Line, RoundTrait } from "../round/roundRecord";
-import { film, keepHeld, readFirst, readHeld, readLevel, rungs, type Level } from "./level";
+import { film, keepHeld, keepLean, readFirst, readHeld, readLean, readLevel, rungs, sharpness, thinned, type Level } from "./level";
 import { isFilm } from "./film";
-import { createPace } from "./pace";
+import { beat } from "./beat";
+import { createLean, createPace, createSharp } from "./pace";
+import { drawSharp, firstSharp } from "./sharp";
+import { stage } from "./stage";
 
 //  A recording holds its level as it holds its size.
 const isSteady = typeof location !== "undefined" && new URLSearchParams(location.search).has("steady");
+
+//  The test page (src/probe) times Minimum itself.
+const isProbe = typeof location !== "undefined" && new URLSearchParams(location.search).has("probe");
 
 //  Until it is proven on an ordinary card, Automatic is the middle, and Minimum on a phone,
 //  and only a page opened with ?find times the start line.
@@ -32,6 +38,26 @@ export function useLevel(): Level {
     const [rung, setRung] = useState(start);
     const seen = useRef({ at: 0, frame: 0, told: 0, sharp: 0, ratio: 0, isTiming: false });
 
+    const lean = useMemo(() => createLean(!isSteady && !isProbe && readLean()), []);
+    const [isLean, setLean] = useState(lean.isLean);
+    if (isProbe) stage.setLean = setLean;
+    const sharp = useMemo(() => createSharp(firstSharp, sharpness.length - 1), []);
+    const leanSeen = useRef(0);
+    useFrame(() => {
+        const now = performance.now();
+        const took = now - leanSeen.current;
+        leanSeen.current = now;
+        if (!isTouch || isFilm || isSteady || isProbe || active !== QualityLevel.Minimum || !useLoading.getState().shadersCompiled) return;
+        const was = sharp.step;
+        sharp.next(took, beat.busy, !document.hidden);
+        if (sharp.step !== was) drawSharp(quality, sharp.step);
+        //  Fewer dots come first, and what is drawn only then.
+        if (isLean || !sharp.isSpent) return;
+        lean.step(took, findRound(world)?.get(RoundTrait)?.line === Line.Off, !document.hidden);
+        if (!lean.isLean) return;
+        keepLean();
+        setLean(true);
+    });
     useFrame(() => {
         if (isFilm || !isFinding || !isOurs || pace.isSettled || !(gl as unknown as { backend?: object }).backend) return;
         const { current } = seen;
@@ -71,10 +97,11 @@ export function useLevel(): Level {
     });
     return useMemo(() => {
         if (isFilm) return film;
-        if (!isOurs) return readLevel(active);
+        const lay = (level: Level) => (level.isBare && isLean ? thinned(level) : level);
+        if (!isOurs) return lay(readLevel(active));
         //  What would need new shaders stays as the page began with it, and
         //  follows on the next visit.
         const { hasFineGround, isBare } = readLevel(rungs[start] ?? active);
-        return { ...readLevel(rungs[rung] ?? active), hasFineGround, isBare };
-    }, [isOurs, active, rung, start]);
+        return lay({ ...readLevel(rungs[rung] ?? active), hasFineGround, isBare });
+    }, [isOurs, active, rung, start, isLean]);
 }

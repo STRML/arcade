@@ -169,6 +169,9 @@ function stepPoints(seconds: number) {
     }
 }
 
+/** From the count to the storm's end: neither the lobby nor the final board. */
+export const readIsDriving = () => !shown.isLined && shown.phase !== RoundPhase.Over;
+
 /** How hard the storm is on a car, 0 to 1: next to nothing past 40 m, and
  *  whole at the ring, where a car is for seconds. */
 export const readDread = (car: ShownCar) => {

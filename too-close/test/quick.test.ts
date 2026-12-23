@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { QueueJoinRefusal, QueueLeaveRefusal, readControlled, readGameSeconds, requirePlayerId, requireRoomId, sendCommand, setTrait, TicketEndReason, type World } from "@spawnite/engine/core";
+import { QueueJoinRefusal, QueueLeaveRefusal, ReturnRefusal, readControlled, readGameSeconds, requirePlayerId, requireRoomId, sendCommand, setTrait, TicketEndReason, type World } from "@spawnite/engine/core";
 import { createTestQueue, startTestRoom, type TestPage, type TestQueueJoinRequest, type TestRoom } from "@spawnite/room/testing";
 import { expect, it, onTestFinished } from "vitest";
 import { game } from "../src/game";
@@ -12,13 +12,14 @@ const carsOf = (world: World) => world.query(StandingTrait).map((car) => car.get
 const peopleOf = (world: World) => carsOf(world).filter((car) => car.isPerson).map((car) => car.name).sort();
 const seatOf = (room: TestRoom, page: TestPage) => readControlled(room.world, page.player, StandingTrait)[0]!.get(StandingTrait)!.seat;
 
-const open = async (onJoinQueue?: (request: TestQueueJoinRequest) => "unavailable" | undefined) => {
+const open = async (onJoinQueue?: (request: TestQueueJoinRequest) => "unavailable" | undefined, onReturnPlayers?: () => ReturnRefusal | undefined) => {
     const asked: string[][] = [];
     const queue = createTestQueue({
         onJoinQueue: (request) => {
             asked.push([...request.playerIds].sort());
             return onJoinQueue?.(request) as never;
         },
+        onReturnPlayers,
     });
     const lobby = await startTestRoom({ game, queue, kind: "lobby", roomId: requireRoomId("lobby"), privateRoom: { leaderPlayerId: requirePlayerId("Ada") } });
     onTestFinished(() => lobby.close());
@@ -83,8 +84,8 @@ it("takes the whole group along at the maker's press, counts down, and brings it
 }, 120_000);
 
 /** Ada alone in a storm, at its final board. */
-const toBoard = async (onJoinQueue?: Parameters<typeof open>[0]) => {
-    const made = await open(onJoinQueue);
+const toBoard = async (...answers: Parameters<typeof open>) => {
+    const made = await open(...answers);
     const { lobby, storm, match } = made;
     const ada = await lobby.joinPage({ name: "Ada" });
     await lobby.playUntil(sendCommand(ada.world, quickMatch.commands.search, {}));
@@ -128,6 +129,32 @@ it("goes home when the queue refuses another match", async () => {
     await storm.playUntil(sendCommand(page.world, quickMatch.commands.again, {}));
     expect(presses).toBe(2);
     await storm.playUntil(() => lobby.pages.length === 2, { maxSeconds: overSeconds + 3 });
+}, 120_000);
+
+it("gives the buttons back where the way back is refused, and tries again at a press alone", async () => {
+    let tries = 0;
+    let isShut = true;
+    const { lobby, storm, page, afterOf } = await toBoard(undefined, () => (++tries && isShut ? ReturnRefusal.StartRefused : undefined));
+    await storm.play(overSeconds + 2);
+    expect([tries, afterOf()]).toEqual([1, After.Refused]);
+    await storm.play(25);
+    expect([tries, afterOf()]).toEqual([1, After.Refused]);
+    expect(await storm.playUntil(sendCommand(page.world, quickMatch.commands.goBack, {}))).toMatchObject({ status: "accepted" });
+    await storm.play(2);
+    expect([tries, afterOf()]).toEqual([2, After.Refused]);
+    isShut = false;
+    void sendCommand(page.world, quickMatch.commands.goBack, {});
+    await storm.playUntil(() => lobby.pages.length === 2, { maxSeconds: 5 });
+    expect(tries).toBe(3);
+}, 120_000);
+
+it("lets one whose way back is refused look for another match", async () => {
+    const { storm, page, asked, afterOf } = await toBoard(undefined, () => ReturnRefusal.StartRefused);
+    await storm.play(overSeconds + 2);
+    await storm.playUntil(sendCommand(page.world, quickMatch.commands.again, {}));
+    await storm.play(1);
+    expect(asked).toHaveLength(2);
+    expect(afterOf()).toBe(After.Searching);
 }, 120_000);
 
 it("stops a search, and says when one could not start", async () => {
@@ -198,6 +225,8 @@ it.each<[string, Parameters<typeof decideSearch>[0], QuickState]>([
     ["takes a search already under way as one", { ...base, state: QuickState.Asking, joined: QueueJoinRefusal.AlreadyQueued }, QuickState.Searching],
     ["says when the queue refuses", { ...base, state: QuickState.Asking, joined: QueueJoinRefusal.Unavailable }, QuickState.Failed],
     ["says when no answer comes", { ...base, state: QuickState.Asking, since: 31 }, QuickState.Failed],
+    ["offers another where a new version of the game ends the search", { ...base, state: QuickState.Searching, tickets: open1, isListed: true, ended: TicketEndReason.VersionRetired }, QuickState.Failed],
+    ["searches again by the one press after that", { ...base, state: QuickState.Asking, joined: null, ended: undefined }, QuickState.Searching],
     ["finds a match by its event", { ...base, state: QuickState.Searching, tickets: open1, isListed: true, found: true }, QuickState.Found],
     ["finds a match by the listed ticket", { ...base, state: QuickState.Searching, tickets: taken, isListed: true }, QuickState.Found],
     ["reads a search gone from the list with no end as matched", { ...base, state: QuickState.Searching, isListed: true }, QuickState.Found],

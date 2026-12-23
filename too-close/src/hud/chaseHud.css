@@ -156,6 +156,13 @@
     font-size: calc(var(--unit) * 7);
     color: #ffc46b;
 }
+/* A whole line of words, where that call stands. */
+.chase-call[data-tone="joined"] {
+    top: 27%;
+    font-size: calc(var(--unit) * 5);
+    letter-spacing: -0.01em;
+    color: #ffc46b;
+}
 /* In the clock's own place, clear of the storm and the car. */
 .chase-call[data-tone="last"] {
     top: calc(var(--unit) * 0.8);
@@ -537,7 +544,7 @@
 }
 @keyframes chase-up {
     from {
-        scale: 1.9;
+        scale: var(--pop, 1.9);
         filter: brightness(2.2);
     }
 }
@@ -628,18 +635,46 @@
 @media (max-aspect-ratio: 1/1) {
     .chase {
         --unit: 1.9vw;
+        --head: 13vh;
+        --pop: 1.3;
     }
-    .chase-board {
-        top: 9vh;
+    .chase.is-touch {
+        --head: 9vh;
     }
+    .chase-board,
+    .chase-clock,
+    .chase-call[data-tone="last"] {
+        top: var(--head);
+    }
+    /* The board has the left third. The clock and the words share the rest, in
+       the sky: a truck in the air is seen under them. */
     .chase-clock {
-        top: 9vh;
+        left: calc(50% + var(--unit) * 8.5);
+    }
+    .chase-call[data-tone="last"],
+    .chase-moment {
+        left: calc(var(--unit) * 19);
+        right: calc(var(--unit) * 2);
     }
     .chase-moment {
-        top: 24vh;
+        top: calc(var(--head) + var(--unit) * 7);
+    }
+    .chase.is-ending .chase-moment {
+        top: calc(var(--head) + var(--unit) * 11.5);
+    }
+    .chase-call[data-tone="left"],
+    .chase-call[data-tone="joined"] {
+        top: calc(var(--head) + var(--unit) * 25);
+    }
+    .chase-call[data-tone="joined"] {
+        font-size: calc(var(--unit) * 3.7);
     }
     .chase-foot {
-        bottom: 17.5vh;
+        bottom: 19.5vh;
+    }
+    /* Over the height it is climbing to. */
+    .chase-way {
+        bottom: calc(19.5vh + var(--unit) * 14);
     }
     .chase-over {
         justify-content: center;
@@ -648,16 +683,27 @@
 
 /* By finger the thumbs hold the two lower corners (hud/Thumbs.tsx): what the
    foot says stands over them in a tall window and between them in a wide one.
-   The app's controls and the page's menu button share the top left. */
+   The app's controls and the page's menu button share the top left. Nothing
+   that is read is under 12 pixels, however low the screen. */
+.chase.is-touch {
+    --unit: max(7.3px, min(1vw, 1.78vh));
+    --left: var(--game-inset-left, env(safe-area-inset-left, 0px));
+    --right: var(--game-inset-right, env(safe-area-inset-right, 0px));
+    --top: var(--game-inset-top, env(safe-area-inset-top, 0px));
+    --under: var(--game-inset-bottom, env(safe-area-inset-bottom, 0px));
+}
 .chase.is-touch .chase-tools {
     display: none;
 }
 .chase.is-touch .chase-foot {
-    width: min(calc(var(--unit) * 42), max(calc(var(--unit) * 30), calc(100vw - 29rem - var(--game-inset-left, 0px) - var(--game-inset-right, 0px))));
+    width: min(calc(var(--unit) * 42), calc(100vw - 30rem - var(--left) - var(--right)));
     white-space: nowrap;
-    bottom: calc(var(--unit) * 1.4 + var(--game-inset-bottom, 0px));
+    bottom: calc(var(--unit) * 1.4 + var(--under));
     /* What a second is worth hangs under the line. */
     padding-bottom: calc(var(--unit) * 3);
+}
+.chase.is-touch .chase-line-times {
+    font-size: max(0.75rem, calc(var(--unit) * 1.5));
 }
 .chase.is-touch .chase-way {
     font-size: 1.25rem;
@@ -668,54 +714,111 @@
     font-size: 1em;
 }
 .chase.is-touch .chase-board {
-    left: calc(var(--unit) * 2 + var(--game-inset-left, 0px));
-    top: max(calc(4.5rem + var(--game-inset-top, 0px)), calc(var(--game-inset-top-left-height, 0px) + 0.75rem));
+    left: calc(var(--unit) * 2 + var(--left));
+    top: max(calc(4.5rem + var(--top)), calc(var(--game-inset-top-left-height, 0px) + 0.75rem));
 }
 .chase.is-touch .chase-clock {
-    top: calc(var(--unit) * 1.5 + var(--game-inset-top, 0px));
+    top: calc(var(--unit) * 1.5 + var(--top));
 }
 .chase.is-touch .chase-over {
-    padding-left: calc(var(--unit) * 5 + var(--game-inset-left, 0px));
-    padding-top: calc(var(--unit) * 4.6 + var(--game-inset-top, 0px));
+    padding-left: calc(var(--unit) * 5 + var(--left));
+    padding-top: calc(var(--unit) * 4.6 + var(--top));
 }
 /* Beside the controls: a phone on its side has no height to stand under them. */
 .chase.is-touch .chase-over-head {
     margin-left: calc(var(--game-inset-top-left-width, 0px) + 3.75rem);
 }
 @media (max-aspect-ratio: 1/1) {
+    .chase.is-touch {
+        --unit: max(7.3px, 1.9vw);
+    }
     .chase.is-touch .chase-foot {
         width: calc(var(--unit) * 42);
-        bottom: calc(13rem + var(--game-inset-bottom, 0px));
+        bottom: calc(13rem + var(--under));
     }
     .chase.is-touch .chase-way {
-        bottom: calc(13rem + var(--unit) * 14 + var(--game-inset-bottom, 0px));
+        bottom: calc(13rem + var(--unit) * 14 + var(--under));
     }
     .chase.is-touch .chase-board {
-        top: max(9vh, calc(4.5rem + var(--game-inset-top, 0px)), calc(var(--game-inset-top-left-height, 0px) + 0.75rem));
+        top: max(9vh, calc(4.5rem + var(--top)), calc(var(--game-inset-top-left-height, 0px) + 0.75rem));
     }
     .chase.is-touch .chase-over-head {
         margin-left: 0;
     }
+    .chase.is-touch .chase-over-bar {
+        width: calc(var(--unit) * 22 * var(--share));
+    }
     .chase.is-touch .chase-clock,
     .chase.is-touch .chase-call[data-tone="last"] {
-        top: max(9vh, calc(4.5rem + var(--game-inset-top, 0px)));
+        top: max(9vh, calc(4.5rem + var(--top)));
     }
 }
-/* A phone on its side: the stick stands under the board, so it holds five rows,
-   the first four and mine. The rows' own code shows them by their style. */
+/* A phone on its side: the stick has the left, so the board stands beside the
+   app's controls and holds five rows, the first four and mine. The rows' own
+   code shows them by their style. */
 @media (min-aspect-ratio: 1/1) and (max-height: 600px) {
+    .chase.is-touch .chase-board {
+        left: max(calc(4.5rem + var(--left)), calc(var(--game-inset-top-left-width, 0px) + 0.75rem));
+        top: calc(0.5rem + var(--top));
+    }
     .chase.is-touch .chase-row:nth-child(n + 6):not(.is-mine),
     .chase.is-touch .chase-row:nth-child(5):has(~ .is-mine) {
         display: none !important;
     }
-}
-/* The smallest phone on its side: under the buttons and not between them. */
-@media (min-aspect-ratio: 1/1) and (max-height: 340px) {
-    .chase.is-touch .chase-foot {
-        bottom: calc(var(--unit) * 0.3);
-        padding-bottom: calc(var(--unit) * 2.4);
+    .chase.is-touch .chase-state-name {
+        font-size: calc(var(--unit) * 2.6);
     }
-    .chase.is-touch .chase-state {
-        margin-bottom: calc(var(--unit) * 0.9);
+    .chase.is-touch .chase-state-far {
+        font-size: calc(var(--unit) * 3.6);
+    }
+    .chase.is-touch .chase-moment {
+        top: max(13%, calc(var(--unit) * 6.4));
+    }
+    .chase.is-touch.is-ending .chase-moment {
+        top: max(26%, calc(var(--unit) * 11.5));
+    }
+    /* Beside the stick and not on it. */
+    .chase.is-touch .chase-find[data-side="left"] {
+        left: calc(13rem + var(--left));
+    }
+    .chase.is-touch .chase-find[data-side="right"] {
+        right: calc(15rem + var(--right));
+    }
+    .chase.is-touch .chase-over {
+        padding: calc(0.75rem + var(--top)) 0 0 calc(1.25rem + var(--left));
+    }
+    .chase.is-touch .chase-over-head {
+        display: flex;
+        align-items: center;
+        gap: 0.25em;
+        height: 3.25rem;
+        margin: 0 0 0.5rem max(3.5rem, calc(var(--game-inset-top-left-width, 0px) - var(--left)));
+        font-size: 2.75rem;
+        white-space: nowrap;
+    }
+    /* The rows have the height, and the ways out the right thumb's corner. */
+    .chase.is-touch .chase-over-row,
+    .chase.is-touch .chase-over-row.is-mine {
+        height: min(1.6rem, calc((100dvh - 5.25rem - var(--top) - var(--under)) / var(--rows) - 2px));
+        margin-bottom: 2px;
+        font-size: min(1.05rem, calc((100dvh - 5.25rem - var(--top) - var(--under)) / var(--rows) - 3px));
+    }
+    .chase.is-touch .chase-over-row.is-mine {
+        background: rgb(243 234 217 / 16%);
+    }
+    .chase.is-touch .chase-over-rank {
+        width: 1.75rem;
+    }
+    .chase.is-touch .chase-over-name {
+        width: 5.5rem;
+    }
+    .chase.is-touch .chase-over-bar {
+        width: calc((100vw - 28rem - var(--left) - var(--right)) * var(--share));
+    }
+}
+@media (min-aspect-ratio: 1/1) and (max-height: 330px) {
+    .chase.is-touch .chase-row:nth-child(n + 5):not(.is-mine),
+    .chase.is-touch .chase-row:nth-child(4):has(~ .is-mine) {
+        display: none !important;
     }
 }

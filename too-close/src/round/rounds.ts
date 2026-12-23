@@ -18,6 +18,7 @@ import {
     type Entity,
 } from "@spawnite/engine/core";
 import { allCars, CarTrait, resetCar, setCarFromRoom } from "../car/car";
+import { isUnattended } from "../car/cars";
 import { car, CarMode, slam } from "../car/drive";
 import { makeStormMoment, readStorm } from "../storm/path";
 import { quick } from "../room";
@@ -279,6 +280,8 @@ function runRound(step: AuthoritativeStep) {
     }
     if (!hasPeople && !rehearsal["TAKE_WAIT"]) {
         beginRound(step, round, now, Line.Waiting);
+        //  Whoever is still on the way is waited for as the first one was.
+        setTrait(step, round, RoundTrait, { searchedAt: 0 });
         return;
     }
     if (record.phase === RoundPhase.Ready) {
@@ -304,10 +307,10 @@ function runRound(step: AuthoritativeStep) {
     for (const car of seen) car.distance = Math.hypot(car.x - storm.x, car.z - storm.z);
     const was = readPaid(record);
     const paid = pickPaid(
-        seen.map(({ seat, distance, mode, isFalling, shovedAt }) => ({
+        seen.map(({ entity, seat, distance, mode, isFalling, shovedAt }) => ({
             seat,
             distance,
-            canHold: mode !== CarMode.Lifted && !isFalling && now - shovedAt > hitLoses,
+            canHold: mode !== CarMode.Lifted && !isFalling && now - shovedAt > hitLoses && !isUnattended(entity, record.startedAt),
         })),
         was,
         [record.leaderAt, record.secondAt, record.thirdAt].map((at) => now - at),

@@ -393,11 +393,11 @@ function buildFence() {
     return made.finish();
 }
 
-/** Rolled hay. From afar only the roll of it, in fewer sides. */
-export function buildBale(isFar = false) {
+/** Rolled hay. From afar only the roll of it, in fewer sides, and `isPlain` with flat ends. */
+export function buildBale(isFar = false, isPlain = false) {
     const made = new Builder(95);
     const mid = 0.68;
-    const sides = isFar ? 12 : 28;
+    const sides = isPlain ? 9 : isFar ? 12 : 28;
     //  Slack hay: it sits on a flat it has pressed itself and bulges over it.
     const lumps = Array.from({ length: 5 }, () => [2 + made.random() * 6, made.random() * 6.283, made.random() * 5] as const);
     const wide = (angle: number, x: number): number => {
@@ -436,14 +436,16 @@ export function buildBale(isFar = false) {
             }
         //  Its ends show the windings: rings that stand in and out.
         for (const end of [-1, 1]) {
+            //  Between the slabs there is nothing to see until they part.
+            if (isPlain && slab !== end + 1) continue;
             const x = end < 0 ? x0 : x0 + 0.48;
-            const rings = isFar ? ([1, 1, 1, 0.5, 0] as const) : ([1, 0.8, 0.56, 0.3, 0] as const);
-            for (let ring = isFar ? 2 : 0; ring < 4; ring++)
+            const rings = isPlain ? ([1, 1, 1, 1, 0] as const) : isFar ? ([1, 1, 1, 0.5, 0] as const) : ([1, 0.8, 0.56, 0.3, 0] as const);
+            for (let ring = isPlain ? 3 : isFar ? 2 : 0; ring < 4; ring++)
                 for (let side = 0; side < sides; side++) {
                     const [a, b] = [(side / sides) * Math.PI * 2, ((side + 1) / sides) * Math.PI * 2];
                     const at = (angle: number, each: number): readonly [number, number, number, number, number] => {
                         const [, py, pz] = spot(angle, x, rings[each]);
-                        const deep = each === 0 ? 0 : Math.sin(each * 2.6 + angle) * 0.014;
+                        const deep = each === 0 || isPlain ? 0 : Math.sin(each * 2.6 + angle) * 0.014;
                         return [x + end * deep, py, pz, (rings[each] ?? 0) * 1.1, angle * 0.8];
                     };
                     const heart = [x, mid, 0, 0, a * 0.8] as const;

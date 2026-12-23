@@ -62,6 +62,8 @@
     "spawnite": {
         "game": "85618478",
         "devices": [
+            "phone",
+            "tablet",
             "desktop"
         ],
         "store": {
@@ -74,7 +76,7 @@
                 "funny"
             ],
             "tagline": "Everyone chases the same tornado. The closest car scores most.",
-            "description": "Eight cars chase one tornado across farm country. The closer you drive, the faster you score, and the closest car scores most.\n\nShove a rival into the storm, or get too close and it takes you: up, around and out over the fields. Land and get back in the chase.\n\nInvite friends with a link, or press Quick play to meet other players. Rounds are three minutes.",
+            "description": "Up to twelve cars chase one tornado across farm country. The closer you drive, the faster you score, and the closest car scores most.\n\nShove a rival into the storm, or get too close and it takes you: up, around and out over the fields. Land and get back in the chase.\n\nInvite friends with a link, or press Quick play to meet other players. Rounds are three minutes.",
             "age": "13+",
             "capture": {
                 "file": "store/capture.jpg",

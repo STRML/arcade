@@ -63,6 +63,9 @@ export const driving = definePlugin(() => ({
         //  A thumb has one slam: the page presses the side a rival is on
         //  (hud/Thumbs.tsx).
         slam: pageAction({ keys: [], touch: { label: "Slam" } }),
+        //  After the slam, so it stands at the arc's far end. Not named as the
+        //  button it presses: one name is one hold.
+        honk: pageAction({ keys: [], touch: { label: "Horn" } }),
     },
     contexts: {
         car: inputContext({
