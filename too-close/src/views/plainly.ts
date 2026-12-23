@@ -45,7 +45,7 @@ function twinOf(material: Worn, own: unknown): NodeMaterial {
 const worn = new WeakMap<Mesh, { material: Mesh["material"]; geometry: BufferGeometry }>();
 export function makeWardrobe(own: Light[]) {
     const node = lights(own) as unknown;
-    /** Puts all under `root` in its plain twin, or back in its own. */
+    /** Puts all under `root` in its plain twin, or back in its own (still lit only by this game's lights). */
     return (root: Object3D, isBare: boolean) =>
         root.traverse((one) => {
             const mesh = one as Mesh;
@@ -54,6 +54,13 @@ export function makeWardrobe(own: Light[]) {
                 const was = worn.get(mesh);
                 if (was) Object.assign(mesh, was);
                 worn.delete(mesh);
+                //  Strip the engine's dead 0-intensity sun/sky/cloud lights from desktop shaders too.
+                for (const each of [mesh.material].flat() as Worn[]) {
+                    if (each.lights && each.lightsNode !== node) {
+                        each.lightsNode = node as never;
+                        each.needsUpdate = true;
+                    }
+                }
                 return;
             }
             const { material, geometry } = mesh;
