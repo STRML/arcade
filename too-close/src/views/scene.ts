@@ -7,7 +7,7 @@ import {
     type World,
 } from "@spawnite/engine/core";
 import { Quaternion, Vector3 } from "three";
-import { allCars, CarTrait } from "../car/car";
+import { CarTrait, drawnCars } from "../car/car";
 import { readStormClock } from "../car/cars";
 import { type Body, halfWide, makeBody, out, partBodies, readDepth } from "../car/bodies";
 import { car as carRules, CarMode, liftRadius, placeLifted, slam } from "../car/drive";
@@ -28,6 +28,8 @@ export interface ShownCar {
     /** The game second its horn last sounded, and seconds since. */
     honkedAt: number;
     honkAge: number;
+    /** Its driver holds it still. */
+    isHornHeld: boolean;
     isMine: boolean;
     position: Vector3;
     velocity: Vector3;
@@ -146,7 +148,7 @@ const readOpen = (car: ShownCar, isStorm: boolean) =>
     !isStorm || car.mode === CarMode.Lifted || car.isTumbling ? 0 : car === shown.closest ? 1 : car.share >= 0.5 ? 0.62 : car.share > 0 ? 0.4 : 0;
 
 /** Who the room says is closest, and the points that run for those it pays. */
-function stepPoints(seconds: number) {
+export function stepPoints(seconds: number) {
     const next = shown.cars.find((car) => car.seat === shown.leader && car.mode !== CarMode.Lifted && !car.isTumbling);
     shown.closest = next;
     const isStorm = shown.phase === RoundPhase.Storm;
@@ -154,13 +156,10 @@ function stepPoints(seconds: number) {
         car.reading += (readOpen(car, isStorm) - car.reading) * Math.min(1, seconds * 7);
         const { told } = car;
         const before = car.points;
-        if (!isStorm || told < 1) car.points = told;
-        else if (car.share > 0 && car.mode !== CarMode.Lifted && !car.isTumbling) {
-            //  A little ahead of the room's last word, never far.
-            const pace = readPace(car.distance) * car.share;
-            const ran = Math.min(told + pace * 0.18, before + seconds * pace);
-            car.points = Math.max(before, ran, told - pace * 0.12);
-        } else car.points = Math.max(before, told);
+        //  Counted up between two words of the room, and never past the last one: so it never falls either.
+        const pace = readPace(car.distance) * car.share;
+        const isRunning = isStorm && car.share > 0 && car.mode !== CarMode.Lifted && !car.isTumbling;
+        car.points = isRunning ? Math.min(told, Math.max(before + seconds * pace, told - pace * 0.12)) : told;
         //  It counts on while the car is paid, and up through the places.
         const isPaid = isStorm && car.share > 0;
         if (isPaid && !car.wasPaid) car.run = 0;
@@ -180,6 +179,7 @@ export const readDread = (car: ShownCar) => {
 };
 
 const table = new Map<Entity, ShownCar>();
+let tableOf: World | undefined;
 
 function makeShown(entity: Entity): ShownCar {
     return {
@@ -189,6 +189,7 @@ function makeShown(entity: Entity): ShownCar {
         paint: 0,
         honkedAt: -10,
         honkAge: 99,
+        isHornHeld: false,
         isMine: false,
         position: new Vector3(),
         velocity: new Vector3(),
@@ -301,7 +302,10 @@ export function stepShown(world: World, delta: number) {
     const [mine] = player ? readControlled(world, player, CarTrait) : [];
     shown.cars.length = 0;
     shown.mine = undefined;
-    readEach(world, allCars, ([car, standing], entity) => {
+    //  Another room's cars go by the same names.
+    if (world !== tableOf) table.clear();
+    tableOf = world;
+    readEach(world, drawnCars, ([car, standing, horn], entity) => {
         let view = table.get(entity);
         if (!view) {
             view = makeShown(entity);
@@ -315,8 +319,9 @@ export function stepShown(world: World, delta: number) {
         view.seat = standing.seat;
         view.name = standing.name;
         view.paint = standing.paint;
-        view.honkedAt = standing.honkedAt;
-        view.honkAge = now - standing.honkedAt;
+        view.honkedAt = horn.honkedAt;
+        view.honkAge = now - horn.honkedAt;
+        view.isHornHeld = horn.hornOffAt < horn.honkedAt;
         view.told = standing.points;
         view.share = score.shares[paid.indexOf(standing.seat)] ?? 0;
         view.throws = standing.throws;

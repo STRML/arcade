@@ -6,7 +6,7 @@ import { driving } from "../car/inputs";
 import { findRound, RoundPhase, RoundTrait } from "../round/roundRecord";
 import { readSlamSide } from "../views/duel";
 import { shown } from "../views/scene";
-import { readPedal, tapInput } from "./byFinger";
+import { readPedal, tapInput, useHold } from "./byFinger";
 import "./thumbs.css";
 
 const { boost, drift, horn, slamLeft, slamRight, steer, throttle } = driving.inputs;
@@ -50,7 +50,8 @@ function Buttons() {
             if (shown.mine) tapInput(readSlamSide(shown.mine, shown.cars) < 0 ? slamLeft : slamRight);
         },
     });
-    useAction(driving.actions.honk, { onPress: () => tapInput(horn) });
+    const hold = useHold(horn);
+    useAction(driving.actions.honk, { onPress: hold.press, onRelease: ({ canceled }) => hold.letGo(canceled) });
     return (
         <>
             <Tap input={boost} row>

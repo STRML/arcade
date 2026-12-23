@@ -1,4 +1,5 @@
 import {
+    createQuery,
     defineCommand,
     definePlugin,
     defineSystem,
@@ -9,19 +10,22 @@ import {
     readEach,
     readGameSeconds,
     readInput,
-    readInputChanges,
     setTrait,
     type AuthoritativeStep,
     type Entity,
+    type PredictedStep,
+    type World,
 } from "@spawnite/engine/core";
-import { findRound, Line, RoundTrait, standings, StandingTrait } from "../round/roundRecord";
-import { CarTrait } from "./car";
+import { findRound, Line, RoundTrait, StandingTrait } from "../round/roundRecord";
+import { CarTrait, HornTrait, tapHorn } from "./car";
 import { LateTrait } from "./cars";
 import { driving } from "./inputs";
 import { paints } from "../views/car/paints";
 
 /** Seconds between two sounds of one horn. */
 const hornRest = 0.33;
+/** The most seconds one press sounds. */
+export const hornMost = 6;
 /** Seconds until a computer driver's horn answers a person's. */
 const answersAfter = 0.7;
 
@@ -34,14 +38,38 @@ interface Truck {
     isPerson: boolean;
 }
 
-/** On the line a driver chooses a truck and sounds its horn. Neither moves a
- *  car: the round knows nothing of paint or horns. */
+const horns = createQuery(HornTrait, StandingTrait);
+
+/** Whether two starts of one horn are one press, which the room heard a moment
+ *  after the driver's page did: two presses are never this close. */
+export const isSamePress = (one: number, other: number) => Math.abs(one - other) < hornRest - 0.01;
+
+const isLinedUp = (world: World) => (findRound(world)?.get(RoundTrait)?.line ?? Line.Off) !== Line.Off;
+
+/** A person's horn, on the room and at once on the driver's own page. A key
+ *  that goes down sounds it, as soon as it has rested, until the key is up. */
+function runHorns(step: PredictedStep) {
+    const now = readGameSeconds(step);
+    const sounding = isLinedUp(step.world) ? 3 : 1;
+    step.updateEachPredicted(horns, ([horn, { isPerson }], car) => {
+        if (!isPerson) return;
+        const held = (readInput(car, driving.inputs.horn) ? 1 : 0) | (readInput(car, driving.inputs.drift) ? 2 : 0);
+        const isLong = now - horn.honkedAt >= hornMost;
+        if (horn.hornOffAt < horn.honkedAt && (!(held & sounding) || isLong)) horn.hornOffAt = now;
+        const pressed = held & sounding & ~horn.down;
+        const isRested = now - horn.honkedAt >= hornRest;
+        if (pressed && isRested) horn.honkedAt = now;
+        horn.down = isRested ? held : held & ~pressed;
+    });
+}
+
+/** On the line a driver chooses a truck, and a computer driver's horn answers a
+ *  person's. Neither moves a car: the round knows nothing of paint or horns. */
 function runTrucks(step: AuthoritativeStep) {
     const now = readGameSeconds(step);
-    const line = findRound(step.world)?.get(RoundTrait)?.line ?? Line.Off;
-    const isLined = line !== Line.Off;
+    const isLined = isLinedUp(step.world);
     const all: Truck[] = [];
-    readEach(step.world, standings, ([{ seat, paint, steered, honkedAt, isPerson }], car) => {
+    readEach(step.world, horns, ([{ honkedAt }, { seat, paint, steered, isPerson }], car) => {
         all.push({ car, seat, paint, steered, honkedAt, isPerson });
     });
     const worn = new Set(all.map(({ paint }) => paint));
@@ -57,11 +85,6 @@ function runTrucks(step: AuthoritativeStep) {
             const paint = (truck.paint + way * far + paints.length * far) % paints.length;
             if (!worn.has(paint)) return wear(truck, paint);
         }
-    };
-    const honk = (truck: Truck) => {
-        if (now - truck.honkedAt < hornRest) return;
-        truck.honkedAt = now;
-        setTrait(step, truck.car, StandingTrait, { honkedAt: now });
     };
     const readTruck = (player: Entity) => {
         const [car] = readControlled(step.world, player, CarTrait);
@@ -94,15 +117,13 @@ function runTrucks(step: AuthoritativeStep) {
             setTrait(step, truck.car, StandingTrait, { steered });
             if (isLined && steered !== 0) turn(truck, steered);
         }
-        const isPressed = (input: typeof driving.inputs.horn) => readInputChanges(step, truck.car, input).some(({ isDown }) => isDown);
-        if (isPressed(driving.inputs.horn) || (isLined && isPressed(driving.inputs.drift))) honk(truck);
     }
     if (!isLined) return;
     for (const { isPerson, honkedAt, seat } of all) {
         const late = now - honkedAt - answersAfter;
         if (!isPerson || late < 0 || late >= step.deltaSeconds) continue;
         const [nearest] = all.filter((each) => !each.isPerson).sort((a, b) => Math.abs(a.seat - seat) - Math.abs(b.seat - seat));
-        if (nearest) honk(nearest);
+        if (nearest && now - nearest.honkedAt >= hornRest) tapHorn(step, nearest.car);
     }
 }
 
@@ -115,5 +136,8 @@ export const trucks = definePlugin(() => ({
         /** The truck chosen in the room this page came from. */
         keepTruck: defineCommand({ paint: integer(0, paints.length - 1) }, { refusals: ["round-running", "taken"] }),
     },
-    systems: [defineSystem({ name: "run", phase: Phase.Rules, answers: ["chooseTruck", "keepTruck"], run: runTrucks })],
+    systems: [
+        defineSystem({ name: "horns", phase: Phase.Rules, predicted: true, run: runHorns }),
+        defineSystem({ name: "run", phase: Phase.Rules, answers: ["chooseTruck", "keepTruck"], run: runTrucks }),
+    ],
 }));

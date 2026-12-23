@@ -22,7 +22,7 @@ import { quickMatch } from "../round/quick";
 import { rounds } from "../round/rounds";
 import { findRound, isQueued, Line, QuickState, RoundTrait, StandingTrait, standings } from "../round/roundRecord";
 import { readPaint } from "../views/car/paints";
-import { tapInput } from "./byFinger";
+import { useHoldButton } from "./byFinger";
 import "./startLine.css";
 
 /** What the line shows, or nothing while nobody stands on it. */
@@ -49,6 +49,19 @@ function readLine(world: World) {
         searched: isQueued(quick) ? Math.max(0, Math.floor(readGameSeconds(world) - round.searchedAt)) : 0,
         maker: people.find((each) => each.seat === round.starter && !each.isMine)?.name ?? null,
     };
+}
+
+/** Sounds the horn while a finger is on it. The button says only that it was
+ *  pressed, so what stands around it hears the finger come and go. */
+function HornButton() {
+    const { around, onPress } = useHoldButton(driving.inputs.horn);
+    return (
+        <span className="line-horn" {...around}>
+            <Button className="line-button" onPress={onPress}>
+                Horn
+            </Button>
+        </span>
+    );
 }
 
 const keys = [
@@ -256,11 +269,7 @@ export function StartLine({ isTouch }: { isTouch: boolean }) {
                 ) : (
                     <Ways quick={quick} searched={searched} maker={maker} hasDrivers={hasDrivers} isPrivate={isPrivate} setPrivate={setPrivate} />
                 )}
-                {isTouch ? (
-                    <Button className="line-button" onPress={() => tapInput(driving.inputs.horn)}>
-                        Horn
-                    </Button>
-                ) : null}
+                {isTouch ? <HornButton /> : null}
             </div>
             {isTouch ? null : (
                 <dl className="line-keys">

@@ -6,6 +6,7 @@ import {
     grantPredicted,
     Reach,
     readControlled,
+    readGameSeconds,
     readLocalPlayer,
     setTrait,
     Simulation,
@@ -77,8 +78,23 @@ export const CarTrait = defineTrait(
     },
 );
 
+/** A car's horn, which the room and its driver's page both step. */
+export const HornTrait = defineTrait(
+    "horn",
+    {
+        /** The game second it last began to sound. */
+        honkedAt: -10,
+        /** The game second it was let go: before the one above while it sounds on. */
+        hornOffAt: -10,
+        /** Which keys are down and had their say: 1 the horn's, 2 the drift's. */
+        down: 0,
+    },
+    { predicted: true, reach: Reach.Everyone, anyEntity: true },
+);
+
 export const drivenCars = createQuery(CarTrait, TransformTrait);
 export const allCars = createQuery(CarTrait, StandingTrait);
+export const drawnCars = createQuery(CarTrait, StandingTrait, HornTrait);
 
 const up = new Vector3(0, 1, 0);
 export const yawToRotation = (yaw: number, into: Quaternion) =>
@@ -93,7 +109,7 @@ export function spawnCar(
     return spawn(step, {
         position: state.position.clone(),
         rotation: yawToRotation(place.yaw, new Quaternion()),
-        traits: [CarTrait(state), StandingTrait(standing)],
+        traits: [CarTrait(state), HornTrait, StandingTrait(standing)],
     });
 }
 
@@ -119,6 +135,14 @@ export function setCarFromRoom(
 ) {
     if (car.has(ControlledTrait)) grantPredicted(step, car, CarTrait, value);
     else setTrait(step, car, CarTrait, value);
+}
+
+/** A computer driver's horn: a tap, from the room alone. */
+export function tapHorn(step: AuthoritativeStep, car: Entity) {
+    const now = readGameSeconds(step);
+    const value = { honkedAt: now, hornOffAt: now };
+    if (car.has(ControlledTrait)) grantPredicted(step, car, HornTrait, value);
+    else setTrait(step, car, HornTrait, value);
 }
 
 export function resetCar(

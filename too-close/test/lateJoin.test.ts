@@ -1,10 +1,12 @@
 // @vitest-environment node
 import { holdInput, readControlled, readGameSeconds, requireRoomId, sendCommand, setTrait, type World } from "@spawnite/engine/core";
 import { createTestQueue, startTestRoom, type TestPage, type TestRoom } from "@spawnite/room/testing";
+import { Vector3 } from "three";
 import { expect, it, onTestFinished } from "vitest";
-import { pickYielder, staysFor } from "../src/bots/bots";
+import { isUnseen, pickYielder, staysFor } from "../src/bots/bots";
 import { CarTrait, resetCar } from "../src/car/car";
 import { cars, LateTrait } from "../src/car/cars";
+import { CarMode } from "../src/car/drive";
 import { driving } from "../src/car/inputs";
 import { game } from "../src/game";
 import { findRound, Line, readySeconds, RoundPhase, RoundTrait, StandingTrait, stormSeconds } from "../src/round/roundRecord";
@@ -93,7 +95,8 @@ it.each([
     ["the one with the least points, where nobody has them close by", [driver, { ...driver, seat: 1, points: 20 }], false, 1],
     ["one that nobody has close by, before one with less", [{ ...driver, points: 0, far: 20 }, { ...driver, seat: 1 }], false, 1],
     ["another than the first, though the first has the least", [{ ...driver, points: 0, isFirst: true }, { ...driver, seat: 1 }], false, 1],
-    ["the first, where it alone is out of sight", [{ ...driver, isFirst: true }, { ...driver, seat: 1, far: 59 }], false, 0],
+    ["the first, where there is no other", [{ ...driver, isFirst: true }], false, 0],
+    ["nobody yet, where the first alone is out of sight", [{ ...driver, isFirst: true }, { ...driver, seat: 1, far: 59 }], false, undefined],
     ["nobody yet, with all of them close by", [{ ...driver, far: 20 }, { ...driver, seat: 1, far: 59 }], false, undefined],
     ["the farthest of those close by, once one must", [{ ...driver, points: 0, far: 20 }, { ...driver, seat: 1, far: 59 }], true, 1],
     ["another than the first, once one must", [{ ...driver, isFirst: true, far: 59 }, { ...driver, seat: 1, far: 20 }], true, 1],
@@ -102,16 +105,32 @@ it.each([
     expect(pickYielder(drivers, must)?.seat).toBe(seat);
 });
 
-/** Every computer driver beside Ada, each a little farther off than the one before, but for those with a place of their own. */
+/** Every computer driver before Ada, where her picture has it, each a little farther off than the one before, but for
+ *  those with a place of their own: behind her with a minus. */
 const gather = (storm: TestRoom, own: Record<number, number> = {}) =>
     storm.runAuthoritativeSystem((step) => {
         const ada = carOf(step.world, "Ada");
         const cars = step.world.query(StandingTrait, CarTrait).filter((car) => !car.get(StandingTrait)!.isPerson);
         for (const [index, car] of [...cars].entries()) {
             const far = own[car.get(StandingTrait)!.seat] ?? 14 + index;
-            resetCar(step, car, { x: ada.at.x + Math.cos(index * 0.8) * far, z: ada.at.z + Math.sin(index * 0.8) * far, yaw: 0 });
+            const way = ada.yaw + (index - 3) * 0.35;
+            resetCar(step, car, { x: ada.at.x - Math.sin(way) * far, z: ada.at.z - Math.cos(way) * far, yaw: 0 });
         }
     });
+it.each<[string, Partial<Parameters<typeof isUnseen>[0]>, number, number, boolean]>([
+    ["right before a car", {}, 0, -20, false],
+    ["beside it", {}, 20, 5, false],
+    ["right behind it", {}, 0, 20, true],
+    ["close behind it, where the camera is", {}, 0, 10, false],
+    ["behind it to the side", {}, 20, 20, false],
+    ["behind it as it slides", { velocity: new Vector3(20, 0, -5) }, 0, 20, false],
+    ["behind it as it backs up", { velocity: new Vector3(0, 0, 9) }, 0, 20, false],
+    ["below it in the wind", { mode: CarMode.Lifted }, 0, 20, false],
+    ["far before it", {}, 0, -61, true],
+])("knows whether a place %s is out of its driver's picture", (_, given, x, z, isOut) => {
+    expect(isUnseen({ position: new Vector3(), velocity: new Vector3(0, 0, -20), yaw: 0, mode: CarMode.Ground, ...given }, x, z)).toBe(isOut);
+});
+
 const seatsOf = (world: World) => carsOf(world).filter((car) => !car.isPerson).map((car) => car.seat);
 /** A driver that neither holds the reading nor leads the board. */
 const plainSeat = (world: World) => {
@@ -119,8 +138,17 @@ const plainSeat = (world: World) => {
     return drivers.sort((a, b) => a.points - b.points)[1]!.seat;
 };
 
+/** Ada's back to the storm: a car far before her is then never the closest one, which stays. */
+const turnRound = (storm: TestRoom) =>
+    storm.runAuthoritativeSystem((step) => {
+        const { at, yaw } = carOf(step.world, "Ada");
+        const car = step.world.query(StandingTrait, CarTrait).find((each) => each.get(StandingTrait)!.name === "Ada" && each.get(StandingTrait)!.isPerson)!;
+        resetCar(step, car, { x: at.x, z: at.z, yaw: yaw + Math.PI });
+    });
+
 it("keeps every driver that is beside a person for 15 s, then lets the farthest go", async () => {
     const storm = await openStorm(["Ada"]);
+    await turnRound(storm);
     await gather(storm);
     await storm.joinPage({ name: "Bea", loaded: false });
     const cameAt = readGameSeconds(storm.world);
@@ -130,14 +158,17 @@ it("keeps every driver that is beside a person for 15 s, then lets the farthest 
         expect(carsOf(storm.world)).toHaveLength(9);
     }
     const seat = plainSeat(storm.world);
-    await gather(storm, { [seat]: 48 });
-    await storm.play(staysFor + 0.1 - (readGameSeconds(storm.world) - cameAt));
+    while (readGameSeconds(storm.world) - cameAt < staysFor + 0.1) {
+        await gather(storm, { [seat]: 48 });
+        await storm.play(0.1);
+    }
     expect(carsOf(storm.world)).toHaveLength(8);
     expect(seatsOf(storm.world)).not.toContain(seat);
 }, 90_000);
 
-it("lets a driver go at the moment nobody has it close by", async () => {
+it.each([["far from everybody", 110], ["behind everybody's camera", -30]])("lets a driver go at the moment it is %s", async (_, far) => {
     const storm = await openStorm(["Ada"]);
+    if (far > 0) await turnRound(storm);
     await gather(storm);
     const bea = await storm.joinPage({ name: "Bea" });
     await storm.play(0.3);
@@ -145,11 +176,13 @@ it("lets a driver go at the moment nobody has it close by", async () => {
     const seat = plainSeat(storm.world);
     //  Bea beside Ada too, so that 90 m from one is far from both.
     await storm.runAuthoritativeSystem((step) => {
-        const { at } = carOf(step.world, "Ada");
-        resetCar(step, readControlled(step.world, bea.player, CarTrait)[0]!, { x: at.x + 9, z: at.z, yaw: 0 });
+        const { at, yaw } = carOf(step.world, "Ada");
+        resetCar(step, readControlled(step.world, bea.player, CarTrait)[0]!, { x: at.x + 9, z: at.z, yaw });
     });
-    await gather(storm, { [seat]: 110 });
+    //  Both look the same way, and the way back of the one in the middle is straight behind them.
+    await gather(storm, { [seat]: far });
     await storm.play(0.1);
+    expect(roundOf(storm.world).leader).not.toBe(seat);
     expect(carsOf(storm.world)).toHaveLength(8);
     expect(seatsOf(storm.world)).not.toContain(seat);
 }, 60_000);
@@ -173,6 +206,21 @@ it.each([5, 11])("never holds more than twelve cars as %i come in one step, each
     expect(saw.most).toBe(12);
     expect(peopleOf(storm.world)).toEqual(["Ada", ...came]);
     expect(new Set(carsOf(storm.world).map((car) => car.paint)).size).toBe(12);
+}, 60_000);
+
+it("gives a newcomer a paint of their own though nobody had to give way", async () => {
+    const storm = await openStorm(["Ada"]);
+    await gather(storm);
+    const bea = await storm.joinPage({ name: "Bea", loaded: false });
+    //  As one comes into a full field in the step another leaves: in a driver's paint, with the field within the cap.
+    const { paint } = carsOf(storm.world).find((car) => !car.isPerson)!;
+    await storm.runAuthoritativeSystem((step) => setTrait(step, readControlled(step.world, bea.player, StandingTrait)[0]!, StandingTrait, { paint }));
+    await gather(storm);
+    await storm.play(0.1);
+    const cars = carsOf(storm.world);
+    expect(cars).toHaveLength(9);
+    expect(new Set(cars.map((car) => car.paint)).size).toBe(9);
+    expect(cars.find((car) => !car.isPerson && car.paint === paint)).toBeDefined();
 }, 60_000);
 
 it("never takes the winner off the final board, whoever comes on it", async () => {

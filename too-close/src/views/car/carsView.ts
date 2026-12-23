@@ -275,7 +275,7 @@ interface Wear {
 }
 /** Metres a truck just chosen drops onto its springs. */
 const setDown = 0.2;
-/** Seconds a horn sounds, its lamps with it. */
+/** Seconds a tapped horn sounds, its lamps with it. */
 const honks = 0.4;
 const makeWear = (mud: number): Wear => ({ front: 0, rear: 0, left: 0, right: 0, hangFront: 0, hangRear: 0, corners: [0, 0, 0, 0], rubbed: 0, rubbedBy: 0, load: 0, loadRate: 0, loadTo: 0, bentAge: 99, bent: 0, mud, shovedAge: 99, slamAge: 99, mode: 0, isFalling: false, heave: 0, heaveRate: 0, hop: 0, hopRate: 0, sway: 0, swayRate: 0, nod: 0, nodRate: 0, door: 0, doorRate: 0, doorSide: 0, isPaneOut: false, isBare: false, ride: makeRide(), drawn: new Matrix4(), ground: 0, groundRate: 0, look: 0, lean: 0, leanRate: 0, pitch: 0, pitchRate: 0, brace: 0, minds: 0, paceWas: 0, open: 0, openRate: 0, cups: 0, headTurn: 0, headTip: 0, foot: instrumentFoot, seed: 0, paint: 0 });
 const kept = new Map<unknown, Wear>();
@@ -747,7 +747,7 @@ export function createCars(isBare: boolean) {
                 if (car.name) words.name(seatMark, car.name);
                 const burn = readBoost(car.entity);
                 const wind = car.slamAge < slam.windUp + 0.2 ? 1 : 0;
-                const isHonking = car.honkAge < honks;
+                const isHonking = car.isHornHeld || car.honkAge < honks;
                 carRow(index, Row.Lamps).set(
                     isHonking || car.speed < car.lastSpeed - 0.05 ? 1 : 0.08 + Math.min(1, burn.power) * 0.1,
                     //  Past 1 the headlamps flare too.

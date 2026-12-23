@@ -146,8 +146,6 @@ export const StandingTrait = defineTrait(
         throws: 0,
         /** Which truck, by its paint. */
         paint: 0,
-        /** The game second its horn last sounded. */
-        honkedAt: -10,
         /** The way its driver steers: 1 right, -1 left. */
         steered: 0,
         /** False for a computer driver. */

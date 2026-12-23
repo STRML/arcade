@@ -77,10 +77,11 @@ interface CueOptions {
     underImpact?: boolean;
 }
 
-interface Voice {
-    source: AudioBufferSourceNode;
+/** One sound in the mixer's count, of however many sources. */
+export interface Voice {
     gain: GainNode;
     priority: number;
+    stop: (at?: number) => void;
 }
 
 export class Mix {
@@ -219,19 +220,46 @@ export class Mix {
         return take;
     }
 
+    /** Whether one more voice fits: the least of them gives way to it. */
+    makeRoom(priority: number) {
+        if (this.loops.length + this.voices.size < 24) return true;
+        const { currentTime } = this.context;
+        let quietest: Voice | undefined;
+        for (const voice of this.voices)
+            if (!quietest || voice.priority < quietest.priority) quietest = voice;
+        if (!quietest || quietest.priority > priority) return false;
+        quietest.gain.gain.setTargetAtTime(0, currentTime, 0.004);
+        quietest.stop(currentTime + 0.02);
+        this.voices.delete(quietest);
+        return true;
+    }
+
+    /** A sound made elsewhere, in the count until what this gives back is called. */
+    hold(voice: Voice) {
+        this.voices.add(voice);
+        return () => void this.voices.delete(voice);
+    }
+
+    /** A recording of one take, once it is here. */
+    findTake(name: string) {
+        return this.bags.get(name)?.takes[0]?.buffer;
+    }
+
+    /** Where what the driver hears past their own engine goes. */
+    get background(): AudioNode {
+        return this.bed;
+    }
+
+    /** The film's record of what sounded when. */
+    note(line: string) {
+        if (import.meta.env?.DEV) (window as unknown as { film?: { log: unknown[] } }).film?.log?.push([performance.now(), line]);
+    }
+
     once(kind: string, options: CueOptions) {
         const { level, pan, rate = 1, from = 0, cutoff, priority = 1 } = options;
         const { context } = this;
         if (level < 0.004 || (!options.playOnResume && !this.running)) return;
-        if (this.loops.length + this.voices.size >= 24) {
-            let quietest: Voice | undefined;
-            for (const voice of this.voices)
-                if (!quietest || voice.priority < quietest.priority) quietest = voice;
-            if (!quietest || quietest.priority > priority) return;
-            quietest.gain.gain.setTargetAtTime(0, context.currentTime, 0.004);
-            quietest.source.stop(context.currentTime + 0.02);
-            this.voices.delete(quietest);
-        }
+        if (!this.makeRoom(priority)) return;
         const take = this.draw(kind);
         if (!take || from >= take.buffer.duration) return;
         const at = Math.max(context.currentTime, options.at ?? 0);
@@ -254,12 +282,9 @@ export class Mix {
             end = end.connect(side);
         }
         end.connect(options.underImpact ? this.bed : this.main);
-        const voice = { source, gain, priority };
-        this.voices.add(voice);
-        source.onended = () => this.voices.delete(voice);
+        source.onended = this.hold({ gain, priority, stop: (when) => source.stop(when) });
         source.start(at, Math.max(0, from));
-        if (import.meta.env?.DEV)
-            (window as unknown as { film?: { log: unknown[] } }).film?.log?.push([performance.now(), `~ ${take.name} ${level.toFixed(2)}`]);
+        this.note(`~ ${take.name} ${level.toFixed(2)}`);
         return gain;
     }
 
@@ -285,7 +310,7 @@ export class Mix {
     dispose() {
         this.disposed = true;
         for (const loop of this.loops) if (loop.source.buffer) loop.source.stop();
-        for (const voice of this.voices) voice.source.stop();
+        for (const voice of this.voices) voice.stop();
         this.out.disconnect();
         this.recording?.disconnect();
     }

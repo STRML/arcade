@@ -25,6 +25,7 @@ import {
     type PlayerEntity,
 } from "@spawnite/engine/core";
 import { allCars, CarTrait, resetCar } from "../car/car";
+import { CarMode, type CarState } from "../car/drive";
 import { driving } from "../car/inputs";
 import { mostPlayers } from "../room";
 import { paints } from "../views/car/paints";
@@ -63,21 +64,43 @@ export interface Yielder {
     points: number;
     /** Holds the reading, or leads the board. */
     isFirst: boolean;
-    /** Metres to the person nearest to it. */
+    /** Metres to the nearest person who has it in the picture, Infinity where nobody has. */
     far: number;
 }
 
 /** Metres within which a person would see a car go. */
 export const seenWithin = 60;
-/** Seconds a storm keeps the driver whose place a newcomer takes, while a person has every one of them close by. */
+/** Right behind a car this far off, metres, is behind its camera too. */
+const behindFrom = 14;
+/** Straight back is within 35 degrees, and straight on within 28. */
+const [isBack, isOn] = [0.82, 0.88];
+
+interface SeeingCar extends Readonly<Pick<CarState, "yaw" | "mode">> {
+    position: Readonly<Record<"x" | "z", number>>;
+    velocity: Readonly<Record<"x" | "z", number>>;
+}
+
+/** Whether a place is out of a driver's picture: far off, or right behind the camera of a car that drives straight
+ *  on. In a slide or up in the wind the camera swings. A look back by the mouse is not known here. */
+export function isUnseen({ position, velocity, yaw, mode }: SeeingCar, x: number, z: number) {
+    const [dx, dz] = [x - position.x, z - position.z];
+    const away = Math.hypot(dx, dz);
+    if (away > seenWithin) return true;
+    const [backX, backZ] = [Math.sin(yaw), Math.cos(yaw)];
+    const pace = Math.hypot(velocity.x, velocity.z);
+    const isSteady = mode === CarMode.Ground && (pace < 5 || -(velocity.x * backX + velocity.z * backZ) > pace * isOn);
+    return isSteady && away > behindFrom && dx * backX + dz * backZ > away * isBack;
+}
+
+/** Seconds a storm keeps the driver whose place a newcomer takes, while a person sees every one of them. */
 export const staysFor = 15;
 
-/** The driver that gives its place to a person: one that nobody has close by,
+/** The driver that gives its place to a person: one that nobody sees,
  *  and of those the one with the least to lose, whose row is the lowest. With
- *  all of them close by nobody goes, until one `must`: then the farthest. The
+ *  all of them in somebody's picture nobody goes, until one `must`: then the farthest. The
  *  closest car and the board's first go only where there is no other. */
 export function pickYielder<T extends Yielder>(drivers: readonly T[], must: boolean) {
-    const unseen = drivers.filter(({ far }) => far > seenWithin);
+    const unseen = drivers.filter(({ far, isFirst }) => far > seenWithin && (must || !isFirst || drivers.length === 1));
     if (unseen.length > 0) return unseen.sort((a, b) => Number(a.isFirst) - Number(b.isFirst) || a.points - b.points)[0];
     return must ? [...drivers].sort((a, b) => Number(a.isFirst) - Number(b.isFirst) || b.far - a.far)[0] : undefined;
 }
@@ -118,13 +141,11 @@ function sendOff(step: AuthoritativeStep, driver: Driver | undefined, isLined: b
 /** Makes room for everybody who joined over the most cars, in the step they joined in. The final board
  *  gives up its lowest driver and never its winner, who stays at worst as a thirteenth. */
 function makeRoom(step: AuthoritativeStep, phase: string, leader: number, winner: number, isLined: boolean) {
-    let isFull = false;
     for (let over = countHere(step) - mostPlayers; over > 0; over--) {
         const all = readDrivers(step, phase === RoundPhase.Storm, leader);
         sendOff(step, phase === RoundPhase.Over ? all.filter(({ seat }) => seat !== winner).sort((a, b) => a.points - b.points)[0] : pickYielder(all, true), isLined);
-        isFull = true;
     }
-    if (isFull) partPaints(step);
+    partPaints(step);
     if (isLined) partSlots(step);
 }
 
@@ -147,20 +168,27 @@ function partSlots(step: AuthoritativeStep) {
     }
 }
 
-/** A newcomer to a full field came in the paint of a driver. Where another driver went, that one's paint is
+/** A newcomer to a full field came in the paint of a driver. Where another car went, that one's paint is
  *  the newcomer's. */
 function partPaints(step: AuthoritativeStep) {
+    let worn = 0;
+    let isShared = false;
+    readEach(step.world, allCars, ([, { paint }]) => {
+        isShared ||= (worn & (1 << paint)) !== 0;
+        worn |= 1 << paint;
+    });
+    if (!isShared) return;
     const kept = new Set(readDrivers(step, false, -1).map(({ paint }) => paint));
     const people: { car: Entity; paint: number }[] = [];
     readEach(step.world, allCars, ([, { isPerson, paint }], car) => {
         if (isPerson) people.push({ car, paint });
     });
-    const worn = new Set([...kept, ...people.map(({ paint }) => paint)]);
+    const taken = new Set([...kept, ...people.map(({ paint }) => paint)]);
     for (const { car, paint } of people) {
         if (!kept.has(paint)) continue;
-        const free = paints.findIndex((_, each) => !worn.has(each));
+        const free = paints.findIndex((_, each) => !taken.has(each));
         if (free < 0) return;
-        worn.add(free);
+        taken.add(free);
         setTrait(step, car, StandingTrait, { paint: free });
     }
 }
@@ -199,12 +227,12 @@ function countNew(step: AuthoritativeStep) {
     return readPlayers(step.world).filter((player) => now - (readTrait(player, CameTrait)?.at ?? -Infinity) < staysFor).length;
 }
 
-/** Metres from a driver's car to the person nearest to it. */
+/** Metres from a driver's car to the nearest person who has it in the picture. */
 function readFar(step: AuthoritativeStep, bot: Entity) {
     const at = readControlled(step.world, bot, CarTrait)[0]?.get(CarTrait)?.position;
     let far = Infinity;
-    readEach(step.world, allCars, ([{ position }, { isPerson }]) => {
-        if (at && isPerson) far = Math.min(far, Math.hypot(position.x - at.x, position.z - at.z));
+    readEach(step.world, allCars, ([car, { isPerson }]) => {
+        if (at && isPerson && !isUnseen(car, at.x, at.z)) far = Math.min(far, Math.hypot(car.position.x - at.x, car.position.z - at.z));
     });
     return far;
 }

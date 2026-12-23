@@ -439,15 +439,38 @@
         "licence": "cc0",
         "credit": "Edited field recordings, all CC0 1.0. Gravel Stone Dirt Debris Falling Small 1 10 by Sheyvan https://freesound.org/people/Sheyvan/sounds/569743/, Scrap metal dropping / crashing by SamsterBirdies https://freesound.org/people/SamsterBirdies/sounds/587443/, can_crush by loganzsound https://freesound.org/people/loganzsound/sounds/774232/, auto car driving on gravel ext deep bassy.flac by kyles https://freesound.org/people/kyles/sounds/637162/"
     },
-    "horn.ogg": {
-        "name": "Horn",
+    "hornend.ogg": {
+        "name": "Horn end",
         "category": "sounds",
         "tags": [
             "tornado",
-            "horn"
+            "horn",
+            "end"
         ],
         "licence": "platform",
-        "credit": "Original electric horn from tools/horn.mjs, 2026-12-22. Arranged in TypeScript with a lower pair of brass horns, relay clicks and field reflections, 2026-12-23."
+        "credit": "Original electric horn from tools/horn.mjs, 2026-12-22. Arranged in TypeScript with a lower pair of brass horns, relay clicks and field reflections, 2026-12-23. Release and field reflections cut from horn.ogg at 3731695. 2026-12-23."
+    },
+    "hornhold.ogg": {
+        "name": "Horn hold",
+        "category": "sounds",
+        "tags": [
+            "tornado",
+            "horn",
+            "hold"
+        ],
+        "licence": "platform",
+        "credit": "Original electric horn from tools/horn.mjs, 2026-12-22. Arranged in TypeScript with a lower pair of brass horns, relay clicks and field reflections, 2026-12-23. Steady pair resynthesized from the harmonics of horn.ogg at 3731695, with original air noise. 2026-12-23."
+    },
+    "hornstart.ogg": {
+        "name": "Horn start",
+        "category": "sounds",
+        "tags": [
+            "tornado",
+            "horn",
+            "start"
+        ],
+        "licence": "platform",
+        "credit": "Original electric horn from tools/horn.mjs, 2026-12-22. Arranged in TypeScript with a lower pair of brass horns, relay clicks and field reflections, 2026-12-23. Attack cut from horn.ogg at 3731695. 2026-12-23."
     },
     "idle.ogg": {
         "name": "Idle",

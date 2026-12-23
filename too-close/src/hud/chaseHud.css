@@ -604,8 +604,10 @@
 .chase-find.is-in {
     opacity: 1;
 }
+/* Under the board's last row, however many it has. */
 .chase-find[data-side="left"] {
     left: calc(var(--unit) * 2);
+    top: max(40%, calc(var(--board-foot, 0px) + var(--unit)));
 }
 .chase-find[data-side="right"] {
     right: calc(var(--unit) * 2);
@@ -777,8 +779,9 @@
     .chase.is-touch.is-ending .chase-moment {
         top: max(26%, calc(var(--unit) * 11.5));
     }
-    /* Beside the stick and not on it. */
+    /* Beside the stick and the board, and not on them. */
     .chase.is-touch .chase-find[data-side="left"] {
+        top: 40%;
         left: calc(13rem + var(--left));
     }
     .chase.is-touch .chase-find[data-side="right"] {

@@ -7,20 +7,19 @@ import { isFilm } from "../film";
 import { shown, type ShownCar } from "../scene";
 import { Engines } from "./engines";
 import { recordHeldSound, type Driver } from "./heldSound";
+import { Horns } from "./horns";
 import { Impacts } from "./impacts";
 import { clamp, findCar, Mix, readPan } from "./mix";
 import { Road } from "./road";
 import { Receiver } from "./receiver";
 import { Weather } from "./weather";
 
-/** Three neighbors in the list lie well apart, and no two trucks agree. */
-const readHornPitch = (paint: number) => 0.82 + ((paint * 5) % 12) * 0.033;
-
 export class ChaseSound {
     readonly mix: Mix;
     private readonly engines: Engines;
     private readonly weather: Weather;
     private readonly impacts: Impacts;
+    private readonly horns: Horns;
     private readonly stopHearing: () => void;
     private readonly leans = new Map<number, GainNode>();
     private warning = -1;
@@ -33,6 +32,7 @@ export class ChaseSound {
         this.engines = new Engines(this.mix);
         this.weather = new Weather(this.mix);
         this.impacts = new Impacts(this.mix);
+        this.horns = new Horns(this.mix);
         this.road = new Road(this.mix);
         this.receiver = new Receiver(this.mix, recording);
         this.mix.loadCues();
@@ -62,19 +62,16 @@ export class ChaseSound {
         if (gain) this.leans.set(car.seat, gain);
     }
 
-    /** A truck's horn at its own pitch, or its tires as it is set down. */
-    private place(kind: ChaseEvent, car: ShownCar, mine: ShownCar) {
+    /** A truck's tires as it is set down. */
+    private land(car: ShownCar, mine: ShownCar) {
         const distance = car.position.distanceTo(mine.position);
-        const isHorn = kind === ChaseEvent.Honked;
-        const range = distance / (isHorn ? 16 : 45);
+        const range = distance / 45;
         const near = 1 / (1 + range * Math.sqrt(range));
-        this.mix.once(isHorn ? "horn" : "land", {
-            level: (isHorn ? 0.48 : 0.2) * near,
+        this.mix.once("land", {
+            level: 0.2 * near,
             pan: readPan(car.position.x, car.position.z) * 0.8 * clamp(distance / 8),
             cutoff: 1200 + 9000 * near,
-            rate: isHorn ? readHornPitch(car.paint) : 1.15,
-            priority: isHorn && distance < 60 ? 3 : 1,
-            underImpact: isHorn,
+            rate: 1.15,
         });
     }
 
@@ -113,7 +110,9 @@ export class ChaseSound {
             this.mix.duck(0.45, 0.57);
         } else if (kind === ChaseEvent.Honked || kind === ChaseEvent.Changed) {
             const car = findCar(seat);
-            if (car) this.place(kind, car, mine);
+            if (!car) return;
+            if (kind === ChaseEvent.Honked) this.horns.start(car, mine);
+            else this.land(car, mine);
         } else if (kind === ChaseEvent.Broke && prop) {
             this.weather.breakAt(prop, { mine, isWall, isSeen });
         }
@@ -124,6 +123,7 @@ export class ChaseSound {
         const { context } = this.mix;
         this.mix.setSceneLevel(!mine ? 0 : shown.phase === RoundPhase.Over ? 0.48 : 1);
         if (mine) this.receiver.prime();
+        this.horns.step();
         // Prime the loops before the first gesture. A suspended clock can
         // advance briefly before the browser reports the running state.
         if (!mine || (!this.mix.running && this.lastMixTime === context.currentTime)) return;

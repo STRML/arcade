@@ -29,7 +29,7 @@ export function AfterRound({ isTouch }: { isTouch: boolean }) {
     const isRefused = after === After.Refused;
     const isChoosing = isRefused || (after === After.None && seconds > 0);
     const says =
-        after === After.Found ? "Players found" : after === After.Home || (after === After.None && seconds === 0) ? "Back to the lobby" : isLooking ? "Finding players" : null;
+        after === After.Found ? "Players found" : after === After.Home || (after === After.None && seconds === 0) ? "Going to the lobby" : isLooking ? "Finding players" : null;
     return (
         <div className={`after${isTouch ? " is-touch" : ""}${isRefused ? " is-refused" : ""}`}>
             {isRefused ? <p className="line-wait">The way back did not open. Try again.</p> : null}
@@ -41,7 +41,7 @@ export function AfterRound({ isTouch }: { isTouch: boolean }) {
             {says ? <p className="line-wait">{says}</p> : null}
             {isQuick && (isLooking || isChoosing) ? (
                 <Button className="line-button" onPress={() => void sendCommand(world, quickMatch.commands.goBack, {})}>
-                    Back to lobby{isLooking || isRefused ? "" : ` ${seconds}`}
+                    Go to lobby{isLooking || isRefused ? "" : ` ${seconds}`}
                 </Button>
             ) : null}
             {!isQuick && seconds > 0 ? (

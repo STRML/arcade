@@ -1,6 +1,7 @@
 import { Color, Vector3 } from "three";
 import { halfLong, halfWide, out, readDepth } from "../../car/bodies";
 import { CarMode, slam } from "../../car/drive";
+import { isSamePress } from "../../car/trucks";
 import { isOnRoad, readHeight } from "../../world/land";
 import { knocks, lampsOut, losses, readBentCorner, readBody, readBodyName, readHop } from "../car/carsView";
 import { readPaint } from "../car/paints";
@@ -19,7 +20,7 @@ import { burstGround, chipOff, digIn, drawAlong, kickGround, knockLoose, loseLam
 const at = new Vector3();
 const back = new Vector3();
 const side = new Vector3();
-const seen = new Map<unknown, { isRolling: boolean; mode: number; shovedAge: number; slamAge: number; debt: number; torn: number; rush: number; slid: number; isTumbling: boolean; hitSeen: number; honkedAt: number; paint: number }>();
+const seen = new WeakMap<ShownCar, { isRolling: boolean; mode: number; shovedAge: number; slamAge: number; debt: number; torn: number; rush: number; slid: number; isTumbling: boolean; hitSeen: number; honkedAt: number; paint: number }>();
 const paint = new Color();
 const any = (spread: number) => (Math.random() - 0.5) * 2 * spread;
 
@@ -323,7 +324,7 @@ function openBlow() {
         blowInSight.value.set(x, y + 0.8, z, readOpen(fellAge));
     }
     for (const car of shown.cars) {
-        const age = seen.get(car.entity)?.hitSeen ?? 99;
+        const age = seen.get(car)?.hitSeen ?? 99;
         const by = age < 1.1 ? shown.cars.find((each) => each.seat === car.shovedBy) : undefined;
         if (!by) continue;
         const reach = car.position.distanceToSquared(eye);
@@ -339,10 +340,10 @@ export function stepCarEffects() {
     if (shown.mine) keptInSight.value.copy(shown.mine.position).setY(shown.mine.position.y + 0.8);
     openBlow();
     for (const car of shown.cars) {
-        let was = seen.get(car.entity);
+        let was = seen.get(car);
         if (!was) {
             was = { isTumbling: false, isRolling: false, mode: car.mode, shovedAge: 99, slamAge: 99, debt: 0, torn: 0, rush: 0, slid: 0, hitSeen: 99, honkedAt: car.honkedAt, paint: car.paint };
-            seen.set(car.entity, was);
+            seen.set(car, was);
         }
         was.debt = wheelDust(car, was.debt);
         was.torn = wheelTear(car, was.torn);
@@ -384,7 +385,7 @@ export function stepCarEffects() {
                 lightSeam(seam.x, seam.y + 0.75, seam.z, seam.bx, seam.bz, seam.long, Math.min(2.6, car.contactSpeed * 0.2), true);
             }
         }
-        if (car.honkedAt > was.honkedAt) {
+        if (car.honkedAt > was.honkedAt && !isSamePress(car.honkedAt, was.honkedAt)) {
             was.honkedAt = car.honkedAt;
             if (car.honkAge < 1) emit({ kind: ChaseEvent.Honked, seat: car.seat, by: car.seat });
         }

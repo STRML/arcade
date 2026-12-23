@@ -197,6 +197,14 @@
     gap: calc(var(--unit) * 2.4);
     margin-top: calc(var(--unit) * 1.4);
 }
+/* It only listens. */
+.line-horn {
+    display: contents;
+}
+/* A finger that moves as it holds is not a scroll. */
+.line-horn > * {
+    touch-action: none;
+}
 .line-wait {
     margin: 0;
     font-size: calc(var(--unit) * 2.6);

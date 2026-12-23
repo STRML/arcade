@@ -69,11 +69,17 @@ interface Tag {
     isShown: boolean;
     /** When it last was as it should be. */
     settledAt: number;
+    cameAt: number;
+    /** Where it stands across the picture, and how fast it goes to a side. */
+    x: number;
+    pace: number;
 }
 
 /** Seconds a name waits before it comes or goes, so it never blinks. */
 const tagWaits = 0.2;
 const tagReads = 0.8;
+/** How much wider than itself a name needs room beside another to come up. */
+const tagApart = 1.4;
 /** Metres the line runs to. */
 const lineReach = 72;
 const place = new Vector3();
@@ -107,6 +113,7 @@ export function buildHud(host: HTMLElement) {
         const list = board.getBoundingClientRect();
         const block = foot.getBoundingClientRect();
         if (list.width > 0) Object.assign(taken, { boardLeft: (list.left + list.right) / 2 - page.left, boardFoot: list.bottom - page.top, boardHalf: list.width / 2 });
+        root.style.setProperty("--board-foot", `${taken.boardFoot.toFixed(0)}px`);
         if (block.width > 0) Object.assign(taken, { footTop: block.top - page.top, footHalf: block.width / 2 });
         const time = clock.getBoundingClientRect();
         if (time.width > 0) taken.clockFoot = time.bottom - page.top;
@@ -376,9 +383,15 @@ export function buildHud(host: HTMLElement) {
         //  Nearest first: a farther name gives way to a nearer one.
         //  The closest car's comes before it: it says whose ring that is. First
         //  of all is whoever speaks, for as long as they do.
+        //  Whoever's name just came up keeps its place until it can be read.
+        const isNew = ({ entity }: ShownCar) => {
+            const tag = tagOf.get(entity);
+            return tag !== undefined && tag.isShown && shown.clock - tag.cameAt < tagReads;
+        };
         const order = [...shown.cars].sort(
             (a, b) =>
                 Number(speaking.has(b.entity)) - Number(speaking.has(a.entity)) ||
+                Number(isNew(b)) - Number(isNew(a)) ||
                 Number(b === leader) - Number(a === leader) ||
                 a.position.distanceToSquared(camera.position) -
                 b.position.distanceToSquared(camera.position),
@@ -407,7 +420,7 @@ export function buildHud(host: HTMLElement) {
             if (!tag) {
                 const tagRoot = make("chase-tag", tags);
                 makeMark(tagRoot);
-                tag = { root: tagRoot, name: make("chase-tag-name", tagRoot), isShown: false, settledAt: shown.clock };
+                tag = { root: tagRoot, name: make("chase-tag-name", tagRoot), isShown: false, settledAt: shown.clock, cameAt: 0, x: Number.NaN, pace: 0 };
                 tagOf.set(car.entity, tag);
             }
             place.copy(car.position);
@@ -451,14 +464,20 @@ export function buildHud(host: HTMLElement) {
             //  A name that would lie on another is left out, never stacked
             //  into a tower over the cars. The one I just hit gives way only to
             //  the board, which is placed first.
-            const isClear = !placed.some((other, at) => (car !== foe || at === 0) && Math.abs(other.left - left) < other.half + half && top > other.top - other.tall && top - tall < other.top);
-            const isDue = isWanted && isClear;
+            const room = tag.isShown ? half : half * tagApart;
+            const isClear = !placed.some((other, at) => (car !== foe || at === 0) && Math.abs(other.left - left) < other.half + room && top > other.top - other.tall && top - tall < other.top);
+            //  One that is out of the picture before anybody read it never comes up.
+            if (passed > 0 && !Number.isNaN(tag.x)) tag.pace += ((place.x - tag.x) / passed - tag.pace) * Math.min(1, passed * 10);
+            tag.x = place.x;
+            const stays = Math.abs(place.x + tag.pace * (tagWaits + tagReads)) < 0.97;
+            const isDue = isWanted && isClear && (tag.isShown || car === foe || isSpeaking || stays);
             if (isDue === tag.isShown || tag.settledAt > shown.clock) tag.settledAt = shown.clock;
             //  Out of the picture it goes at once, and so it does at a contact.
             //  And under a name already drawn: two never print over each other.
             const isGone = !isOn || !isClear || isOnWords || (blow >= 0 && blow < 0.5);
             //  Once up it stays long enough to be read.
             if (isGone || shown.clock - tag.settledAt > (tag.isShown ? tagReads : tagWaits)) {
+                if (!tag.isShown) tag.cameAt = shown.clock;
                 tag.isShown = isDue && !isGone;
                 tag.settledAt = shown.clock;
             }

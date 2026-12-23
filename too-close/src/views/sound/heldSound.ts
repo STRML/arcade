@@ -14,7 +14,7 @@ export const columns = [
     "seat", "isMine", "yaw", "steer", "speed", "slide", "mode", "isTumbling", "isRolling",
     "isBoosting", "isDrifting", "boost", "slamAge", "slamSide", "shovedBy", "blowAge",
     "struckAge", "contactAge", "contactSeat", "contactSpeed", "contactSide", "share",
-    "distance", "landedAge", "above", "falling", "isComingDown", "paint",
+    "distance", "landedAge", "above", "falling", "isComingDown", "paint", "honkedAt", "isHornHeld",
 ] as const satisfies readonly (keyof ShownCar)[];
 
 function readCar(car: ShownCar) {
