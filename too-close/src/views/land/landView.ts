@@ -240,7 +240,6 @@ export function createLand(isBare: boolean) {
     const nested = isBare ? bareSheets : sheets;
     const middles = sheets.map(() => uniform(new Vector2()));
     const materials: MeshStandardNodeMaterial[] = [];
-    const meshes: Mesh[] = [];
     /** One sheet's ground. `isClose` shows what is smaller than a hand. */
     const paint = (level: number, isClose: boolean) => {
         const sheet = sheets[level] ?? sheets[0];

@@ -251,7 +251,7 @@ const makeGrain = (isBare: boolean) => Fn(() => {
         const settled = smoothstep(-0.1, 0.6, square).mul(smoothstep(5, 16, away)).mul(smoothstep(420, 160, away)).mul(smoothstep(-1, 2.5, p.y.sub(u.ground))).mul(smoothstep(cloudBase * 0.72, 38, h)).mul(smoothstep(0.3, 0.06, loose));
         const lit = clamp(float(1).add(big.x.sub(0.5).mul(0.7)).add(big.y.mul(1.6)), 0.4, 1.8);
         said.assign(vec4(mix(float(1), lit, settled) as any, float(0.5), readScanOn(p, big.x, square) as any));
-        return;
+        return said;
     }
     const near = smoothstep(120, 45, away).toVar() as any;
     const beside = smoothstep(62, 26, away).toVar() as any;
